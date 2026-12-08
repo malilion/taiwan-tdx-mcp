@@ -568,3 +568,133 @@ class TdxClient:
 
         results.sort(key=lambda r: r["speed"] if isinstance(r["speed"], (int, float)) else 999)
         return results[:limit]
+
+    async def get_ship_schedule(
+        self,
+        origin: Optional[str] = None,
+        destination: Optional[str] = None,
+        limit: int = 15,
+    ) -> list:
+        """Domestic ferry / ship schedules.
+
+        Tries common TDX shipping endpoints.
+        """
+        candidates = [
+            f"{BASE_URL}/basic/v3/Ship/Domestic/Schedule",
+            f"{BASE_URL}/basic/v2/Ship/Domestic/Schedule",
+            f"{BASE_URL}/basic/v3/Ship/Schedule",
+        ]
+        items = []
+        for url in candidates:
+            try:
+                data = await self._request("GET", url, params={"$format": "JSON", "$top": limit * 2})
+                items = data if isinstance(data, list) else (data.get("Schedules") or data.get("Items") or [] if isinstance(data, dict) else [])
+                if items:
+                    break
+            except Exception:
+                continue
+
+        if not items:
+            return []
+
+        def _name(obj):
+            if isinstance(obj, dict):
+                return obj.get("Zh_tw") or obj.get("Name") or str(obj)
+            return str(obj) if obj else ""
+
+        results = []
+        for s in items:
+            o = _name(s.get("OriginPortName") or s.get("DeparturePort") or s.get("FromPort") or "")
+            d = _name(s.get("DestinationPortName") or s.get("ArrivalPort") or s.get("ToPort") or "")
+            if origin and origin.replace("臺", "台") not in o.replace("臺", "台"):
+                continue
+            if destination and destination.replace("臺", "台") not in d.replace("臺", "台"):
+                continue
+            results.append({
+                "origin": o,
+                "destination": d,
+                "departure": s.get("DepartureTime") or s.get("StartTime") or s.get("ScheduleTime") or "",
+                "arrival": s.get("ArrivalTime") or s.get("EndTime") or "",
+                "ship": s.get("ShipName") or s.get("VesselName") or s.get("RouteName") or "",
+                "operator": s.get("OperatorName") or s.get("Operator") or "",
+            })
+            if len(results) >= limit:
+                break
+        return results
+
+    async def get_train_fare(
+        self,
+        mode: str,
+        origin: str,
+        destination: str,
+    ) -> list:
+        """Get OD fare for TRA or THSR using Chinese station names."""
+        mode = mode.upper()
+        origin_id = await self.resolve_station_id(mode, origin)
+        dest_id = await self.resolve_station_id(mode, destination)
+        if not origin_id or not dest_id:
+            return []
+
+        if mode == "THSR":
+            url = f"{BASE_URL}/basic/v2/Rail/THSR/ODFare/{origin_id}/to/{dest_id}"
+        else:
+            url = f"{BASE_URL}/basic/v3/Rail/TRA/ODFare/{origin_id}/to/{dest_id}"
+
+        try:
+            data = await self._request("GET", url, params={"$format": "JSON", "$top": 30})
+        except Exception:
+            return []
+
+        items = data if isinstance(data, list) else (data.get("ODFares") or data.get("Fares") or [] if isinstance(data, dict) else [])
+        results = []
+        for f in items[:20]:
+            price = f.get("Price") or f.get("Fare") or f.get("AdultPrice") or f.get("FullPrice")
+            train_type = f.get("TrainTypeName") or f.get("TrainType") or f.get("FareClass") or ""
+            if isinstance(train_type, dict):
+                train_type = train_type.get("Zh_tw", str(train_type))
+            ticket = f.get("TicketType") or f.get("FareType") or "全票"
+            results.append({
+                "train_type": str(train_type),
+                "ticket_type": str(ticket),
+                "price": price,
+                "distance": f.get("Distance") or f.get("TravelDistance"),
+            })
+        return results
+
+    async def get_city_events(
+        self,
+        city: str,
+        keyword: Optional[str] = None,
+        limit: int = 15,
+    ) -> list:
+        """Live road events for a city."""
+        from .mappings import normalize_city
+        city_code = normalize_city(city)
+        url = f"{BASE_URL}/basic/v1/Traffic/RoadEvent/LiveEvent/City/{city_code}"
+        params = {"$format": "JSON", "$top": min(limit * 2, 80)}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else (data.get("LiveEvents") or data.get("Items") or [] if isinstance(data, dict) else [])
+
+        if keyword:
+            kw = keyword.replace("臺", "台").lower()
+            items = [it for it in items if kw in str(it).replace("臺", "台").lower()]
+
+        results = []
+        for it in items[:limit]:
+            title = it.get("EventTitle") or it.get("Title") or it.get("Description") or it.get("EventType") or "道路事件"
+            if isinstance(title, dict):
+                title = title.get("Zh_tw", str(title))
+            location = it.get("Location") or it.get("RoadName") or it.get("SectionName", {}).get("Zh_tw") or ""
+            if isinstance(location, dict):
+                location = location.get("Zh_tw", str(location))
+            results.append({
+                "title": str(title)[:120],
+                "location": str(location)[:80],
+                "start": it.get("StartTime") or it.get("PublishTime") or "",
+                "end": it.get("EndTime") or "",
+                "impact": it.get("Impact") or it.get("Severity") or "",
+            })
+        return results

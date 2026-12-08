@@ -493,6 +493,97 @@ async def get_city_traffic(
         return f"查詢縣市路況失敗: {e}"
 
 
+
+@mcp.tool()
+async def get_ship_schedule(
+    origin: Optional[str] = None,
+    destination: Optional[str] = None,
+    limit: int = 10,
+) -> str:
+    """查詢國內航運／船班時刻（港口間）。
+
+    Args:
+        origin: 起港關鍵字（選填），例如「基隆」「高雄」
+        destination: 迄港關鍵字（選填）
+        limit: 回傳班次筆數上限，預設 10
+    """
+    try:
+        items = await tdx.get_ship_schedule(origin, destination, limit)
+        if not items:
+            return "查無符合條件的船班資料，或該航線目前無公開班表。"
+
+        lines = ["**國內船班時刻**"]
+        for s in items:
+            dep = s["departure"] or "?"
+            arr = f" → {s['arrival']}" if s["arrival"] else ""
+            ship = f" ({s['ship']})" if s["ship"] else ""
+            op = f" [{s['operator']}]" if s["operator"] else ""
+            lines.append(f"- {s['origin']} → {s['destination']}: {dep}{arr}{ship}{op}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢船班失敗: {e}"
+
+
+@mcp.tool()
+async def get_train_fare(
+    mode: str,
+    origin: str,
+    destination: str,
+) -> str:
+    """查詢台鐵或高鐵起迄站票價。
+
+    Args:
+        mode: THSR（高鐵）或 TRA（台鐵）
+        origin: 起站中文名稱，例如「台北」
+        destination: 迄站中文名稱，例如「左營」
+    """
+    try:
+        mode = mode.upper()
+        if mode not in ("THSR", "TRA"):
+            return "mode 必須為 THSR 或 TRA。"
+        fares = await tdx.get_train_fare(mode, origin, destination)
+        if not fares:
+            return f"查無 {mode} {origin} → {destination} 票價資料。"
+
+        lines = [f"**{mode} {origin} → {destination} 票價**"]
+        for f in fares:
+            price = f["price"] if f["price"] is not None else "未知"
+            dist = f" ({f['distance']} km)" if f.get("distance") else ""
+            lines.append(f"- {f['train_type']} / {f['ticket_type']}: {price} 元{dist}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢票價失敗: {e}"
+
+
+@mcp.tool()
+async def get_city_events(
+    city: str,
+    keyword: Optional[str] = None,
+    limit: int = 10,
+) -> str:
+    """查詢指定縣市即時道路事件（事故、施工、活動等）。
+
+    Args:
+        city: 縣市名稱，例如「台北市」「高雄市」
+        keyword: 關鍵字篩選（選填）
+        limit: 回傳事件筆數上限，預設 10
+    """
+    try:
+        items = await tdx.get_city_events(city, keyword, limit)
+        if not items:
+            return f"目前查無 {city} 即時道路事件，或該縣市尚未提供事件資料。"
+
+        lines = [f"**{city} 即時道路事件**" + (f" (關鍵字: {keyword})" if keyword else "")]
+        for it in items:
+            loc = f" @ {it['location']}" if it["location"] else ""
+            time_info = f" ({it['start']})" if it["start"] else ""
+            impact = f" [{it['impact']}]" if it["impact"] else ""
+            lines.append(f"- {it['title']}{loc}{time_info}{impact}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢縣市道路事件失敗: {e}"
+
+
 def main():
     """Entry point for MCP server.
 
