@@ -32,7 +32,7 @@ dependencies = [
 Homepage = "https://github.com/malilion/taiwan-tdx-mcp"
 Repository = "https://github.com/malilion/taiwan-tdx-mcp"
 Issues = "https://github.com/malilion/taiwan-tdx-mcp/issues"
-Documentation = "https://github.com/malilion/taiwan-tdx-mcp/blob/main/README.zh-TW.md"
+Documentation = "https://github.com/malilion/taiwan-tdx-mcp/blob/main/README.en.md"
 
 [project.scripts]
 tdx-mcp = "tdx_mcp.server:main"
@@ -50,7 +50,7 @@ path = "src/tdx_mcp/__init__.py"
 packages = ["src/tdx_mcp"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/tdx_mcp", "tests", "README.md", "README.zh-TW.md", "LICENSE", ".env.example"]
+include = ["src/tdx_mcp", "tests", "README.md", "README.en.md", "LICENSE", ".env.example"]
 
 [dependency-groups]
 dev = [
