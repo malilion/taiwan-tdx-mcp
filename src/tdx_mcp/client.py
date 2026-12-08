@@ -698,3 +698,276 @@ class TdxClient:
                 "impact": it.get("Impact") or it.get("Severity") or "",
             })
         return results
+
+
+    # ========== Complete expansion methods ==========
+
+    async def get_bus_routes(self, city: str, keyword: Optional[str] = None, limit: int = 20) -> list:
+        city_code = normalize_city(city)
+        url = f"{BASE_URL}/basic/v2/Bus/Route/City/{city_code}"
+        params = {"$format": "JSON", "$top": limit * 2}
+        if keyword:
+            params["$filter"] = f"contains(RouteName/Zh_tw,'{keyword}')"
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else []
+        results = []
+        for r in items[:limit]:
+            name = r.get("RouteName", {}).get("Zh_tw", "")
+            start = r.get("DepartureStopNameZh") or r.get("SubRoutes", [{}])[0].get("SubRouteName", {}).get("Zh_tw", "") if r.get("SubRoutes") else ""
+            results.append({
+                "route": name,
+                "start": start or r.get("DepartureStopNameZh", ""),
+                "end": r.get("DestinationStopNameZh", ""),
+                "operator": r.get("Operators", [{}])[0].get("OperatorName", {}).get("Zh_tw", "") if r.get("Operators") else "",
+            })
+        return results
+
+    async def get_bus_stops(self, city: str, route_name: str, direction: Optional[int] = None) -> list:
+        city_code = normalize_city(city)
+        url = f"{BASE_URL}/basic/v2/Bus/StopOfRoute/City/{city_code}/{route_name}"
+        params = {"$format": "JSON"}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else []
+        results = []
+        for item in items:
+            dir_ = item.get("Direction")
+            if direction is not None and dir_ != direction:
+                continue
+            stops = item.get("Stops", [])
+            for s in stops:
+                results.append({
+                    "direction": dir_,
+                    "stop": s.get("StopName", {}).get("Zh_tw", ""),
+                    "seq": s.get("StopSequence"),
+                    "lat": s.get("StopPosition", {}).get("PositionLat"),
+                    "lon": s.get("StopPosition", {}).get("PositionLon"),
+                })
+        return results
+
+    async def get_bus_schedule(self, city: str, route_name: str) -> list:
+        city_code = normalize_city(city)
+        url = f"{BASE_URL}/basic/v2/Bus/Schedule/City/{city_code}/{route_name}"
+        params = {"$format": "JSON", "$top": 30}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else []
+        results = []
+        for sch in items[:10]:
+            direction = sch.get("Direction")
+            trips = sch.get("Timetables", []) or sch.get("Frequencies", [])
+            times = []
+            for t in trips[:8]:
+                times.append(t.get("StartTime") or t.get("DepartureTime") or str(t.get("Frequency", "")))
+            results.append({"direction": direction, "times": times})
+        return results
+
+    async def get_bus_realtime(self, city: str, route_name: Optional[str] = None, limit: int = 15) -> list:
+        city_code = normalize_city(city)
+        if route_name:
+            url = f"{BASE_URL}/basic/v2/Bus/RealTimeNearStop/City/{city_code}/{route_name}"
+        else:
+            url = f"{BASE_URL}/basic/v2/Bus/RealTimeNearStop/City/{city_code}"
+        params = {"$format": "JSON", "$top": limit * 2}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else []
+        results = []
+        for it in items[:limit]:
+            results.append({
+                "plate": it.get("PlateNumb", ""),
+                "route": it.get("RouteName", {}).get("Zh_tw", ""),
+                "direction": it.get("Direction"),
+                "stop": it.get("StopName", {}).get("Zh_tw", ""),
+                "status": it.get("DutyStatus") or it.get("BusStatus"),
+            })
+        return results
+
+    async def get_afr_schedule(self, origin: Optional[str] = None, destination: Optional[str] = None, limit: int = 10) -> list:
+        url = f"{BASE_URL}/basic/v3/Rail/AFR/DailyTimetable"
+        params = {"$format": "JSON", "$top": limit * 2}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else (data.get("DailyTimetable") or [] if isinstance(data, dict) else [])
+        results = []
+        for it in items:
+            stops = it.get("StopTimes") or it.get("Stops") or []
+            if not stops:
+                continue
+            first = stops[0].get("StationName", {}).get("Zh_tw", "") if isinstance(stops[0].get("StationName"), dict) else str(stops[0].get("StationName", ""))
+            last = stops[-1].get("StationName", {}).get("Zh_tw", "") if isinstance(stops[-1].get("StationName"), dict) else str(stops[-1].get("StationName", ""))
+            if origin and origin.replace("臺", "台") not in first.replace("臺", "台"):
+                continue
+            if destination and destination.replace("臺", "台") not in last.replace("臺", "台"):
+                continue
+            results.append({
+                "train_no": it.get("TrainNo") or it.get("TrainID", ""),
+                "origin": first,
+                "destination": last,
+                "departure": stops[0].get("DepartureTime") or stops[0].get("ArrivalTime", ""),
+                "arrival": stops[-1].get("ArrivalTime") or "",
+            })
+            if len(results) >= limit:
+                break
+        return results
+
+    async def get_airport_weather(self, airport: str) -> dict:
+        url = f"{BASE_URL}/basic/v2/Air/METAR/Airport/{airport.upper()}"
+        params = {"$format": "JSON"}
+        try:
+            data = await self._request("GET", url, params=params)
+            return data if isinstance(data, dict) else (data[0] if isinstance(data, list) and data else {})
+        except Exception:
+            return {}
+
+    async def get_ship_ports(self, limit: int = 30) -> list:
+        url = f"{BASE_URL}/basic/v3/Ship/Domestic/Port"
+        params = {"$format": "JSON", "$top": limit}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else []
+        return [{"name": p.get("PortName", {}).get("Zh_tw", p.get("PortID", "")), "id": p.get("PortID", "")} for p in items[:limit]]
+
+    async def get_ship_live(self, limit: int = 15) -> list:
+        candidates = [
+            f"{BASE_URL}/basic/v3/Ship/Domestic/LiveBoard",
+            f"{BASE_URL}/basic/v3/Ship/LiveBoard",
+        ]
+        items = []
+        for url in candidates:
+            try:
+                data = await self._request("GET", url, params={"$format": "JSON", "$top": limit})
+                items = data if isinstance(data, list) else (data.get("LiveBoards") or [] if isinstance(data, dict) else [])
+                if items:
+                    break
+            except Exception:
+                continue
+        results = []
+        for it in items[:limit]:
+            results.append({
+                "port": it.get("PortName", {}).get("Zh_tw", "") if isinstance(it.get("PortName"), dict) else str(it.get("PortName", "")),
+                "ship": it.get("ShipName") or it.get("VesselName", ""),
+                "status": it.get("Status") or it.get("ArrivalStatus") or it.get("DepartureStatus", ""),
+                "time": it.get("ScheduledTime") or it.get("ActualTime") or "",
+            })
+        return results
+
+    async def get_tourist_spots(self, city: Optional[str] = None, keyword: Optional[str] = None, limit: int = 10) -> list:
+        if city:
+            city_code = normalize_city(city)
+            url = f"{BASE_URL}/basic/v2/Tourism/ScenicSpot/{city_code}"
+        else:
+            url = f"{BASE_URL}/basic/v2/Tourism/ScenicSpot"
+        params = {"$format": "JSON", "$top": limit * 2}
+        if keyword:
+            params["$filter"] = f"contains(ScenicSpotName,'{keyword}')"
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else []
+        results = []
+        for s in items[:limit]:
+            name = s.get("ScenicSpotName") or s.get("Name", "")
+            addr = s.get("Address") or ""
+            results.append({
+                "name": name,
+                "address": addr,
+                "lat": s.get("Position", {}).get("PositionLat") if isinstance(s.get("Position"), dict) else None,
+                "lon": s.get("Position", {}).get("PositionLon") if isinstance(s.get("Position"), dict) else None,
+                "description": (s.get("Description") or "")[:150],
+            })
+        return results
+
+    async def get_taiwan_trip(self, limit: int = 10) -> list:
+        url = f"{BASE_URL}/basic/v2/Tourism/Bus/Route/TaiwanTrip"
+        params = {"$format": "JSON", "$top": limit}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else []
+        return [{
+            "route": r.get("RouteName", {}).get("Zh_tw", ""),
+            "start": r.get("DepartureStopNameZh", ""),
+            "end": r.get("DestinationStopNameZh", ""),
+        } for r in items[:limit]]
+
+    async def get_sound_signals(self, city: str, limit: int = 15) -> list:
+        city_code = normalize_city(city)
+        url = f"{BASE_URL}/basic/v1/Traffic/Road/APS/City/{city_code}"
+        params = {"$format": "JSON", "$top": limit}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else []
+        results = []
+        for it in items[:limit]:
+            results.append({
+                "location": it.get("Location") or it.get("Address") or it.get("RoadName", ""),
+                "lat": it.get("PositionLat") or (it.get("Position", {}) or {}).get("PositionLat"),
+                "lon": it.get("PositionLon") or (it.get("Position", {}) or {}).get("PositionLon"),
+                "id": it.get("APSId") or it.get("Id", ""),
+            })
+        return results
+
+    async def get_thsr_seats(self, origin: str, destination: str, train_date: Optional[str] = None) -> list:
+        origin_id = await self.resolve_station_id("THSR", origin)
+        dest_id = await self.resolve_station_id("THSR", destination)
+        if not origin_id or not dest_id:
+            return []
+        if not train_date:
+            from datetime import datetime
+            train_date = datetime.now().strftime("%Y-%m-%d")
+        url = f"{BASE_URL}/basic/v2/Rail/THSR/AvailableSeatStatus/OD/{origin_id}/to/{dest_id}/{train_date}"
+        params = {"$format": "JSON", "$top": 20}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else []
+        results = []
+        for it in items[:15]:
+            results.append({
+                "train_no": it.get("TrainNo") or it.get("TrainID", ""),
+                "available": it.get("AvailableSeats") or it.get("SeatStatus") or it.get("RemainingSeats"),
+                "departure": it.get("DepartureTime") or "",
+            })
+        return results
+
+    async def get_curbside_parking(self, city: str, limit: int = 10) -> list:
+        city_code = normalize_city(city)
+        url = f"{BASE_URL}/basic/v1/Parking/Road/OnStreet/ParkingSegment/City/{city_code}"
+        params = {"$format": "JSON", "$top": limit}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            # fallback
+            url = f"{BASE_URL}/basic/v1/Parking/OnStreet/ParkingSegment/City/{city_code}"
+            try:
+                data = await self._request("GET", url, params=params)
+            except Exception:
+                return []
+        items = data if isinstance(data, list) else []
+        results = []
+        for it in items[:limit]:
+            results.append({
+                "name": it.get("ParkingSegmentName") or it.get("Name", ""),
+                "spaces": it.get("Spaces") or it.get("TotalSpaces"),
+                "fee": it.get("FareDescription") or it.get("Fee", ""),
+            })
+        return results

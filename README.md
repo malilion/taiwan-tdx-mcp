@@ -2,60 +2,71 @@
 
 ![Icon](assets/icon.png)
 
-交通部 TDX 運輸資料流通服務平臺的 MCP Server，讓 AI 助理（Claude Desktop、Cursor、Grok、ChatGPT、自建 Agent）能以自然語言查詢台灣即時交通資訊。
-
-依據 [PRD v1.0](PRD.pdf) 開發並持續擴充。
+交通部 TDX 運輸資料流通服務平臺的**完整** MCP Server。  
+讓 Claude Desktop、Cursor、Grok、ChatGPT、VS Code 等所有支援 MCP 的 Agent，都能以自然語言查詢台灣全領域交通資訊。
 
 作者：Malilion <malilion.dev@gmail.com>
 
-## 功能總覽
+## 功能總覽（v1.0 完整版）
 
-### 公共運輸
-- **get_bus_eta**：查詢指定縣市公車路線的即時預估到站時間（支援中文縣市、站牌關鍵字、方向）
-- **find_nearby_youbike**：依經緯度查詢附近 YouBike 站點與即時可借／可還數量
-- **query_train_schedule**：以中文站名查詢台鐵（TRA）或高鐵（THSR）時刻表，自動處理「台／臺」
-- **get_train_fare**：查詢台鐵或高鐵起迄站票價
-- **get_tra_live_delay**：查詢台鐵即時到離站看板與誤點分鐘數
-- **get_mrt_live_board**：查詢台北／高雄／桃園等捷運即時到站看板
+### 公車
+- `get_bus_eta`：即時預估到站時間
+- `get_bus_routes`：列出路線（可關鍵字）
+- `get_bus_stops`：路線站牌順序
+- `get_bus_schedule`：班表
+- `get_bus_realtime`：即時車輛位置／到離站
 
-### 停車與充電
-- **find_nearby_parking**：依經緯度查詢附近路外停車場剩餘車位
-- **find_nearby_ev_chargers**：依經緯度查詢附近電動車充電站
+### 軌道（台鐵 / 高鐵 / 捷運 / 阿里山）
+- `query_train_schedule`：台鐵／高鐵時刻表
+- `get_train_fare`：台鐵／高鐵票價
+- `get_tra_live_delay`：台鐵即時誤點看板
+- `get_mrt_live_board`：捷運即時到站
+- `get_thsr_seats`：高鐵剩餘座位
+- `get_afr_schedule`：阿里山林業鐵路班表
+
+### 公共自行車 & 停車 & 充電
+- `find_nearby_youbike`：附近 YouBike
+- `find_nearby_parking`：附近路外停車場
+- `get_curbside_parking`：路邊停車路段
+- `find_nearby_ev_chargers`：附近電動車充電站
 
 ### 路況與道路事件
-- **get_freeway_traffic**：國道即時路況（車速／壅塞）
-- **get_freeway_events**：國道即時道路事件（事故、施工、災害）
-- **get_road_traffic**：國道或省道即時路況（`network=freeway` / `highway`）
-- **get_road_events**：國道或省道即時道路事件
-- **get_city_traffic**：指定縣市道路即時路況
-- **get_city_events**：指定縣市即時道路事件
+- `get_freeway_traffic` / `get_freeway_events`：國道
+- `get_road_traffic` / `get_road_events`：國道或省道
+- `get_city_traffic` / `get_city_events`：縣市
 
-### 航空與航運
-- **get_flight_board**：機場即時出境／入境航班看板（TPE、TSA、KHH 等）
-- **get_ship_schedule**：國內航運／船班時刻
+### 航空
+- `get_flight_board`：機場即時出境／入境看板
+- `get_airport_weather`：機場氣象（METAR）
+
+### 航運
+- `get_ship_schedule`：國內船班時刻
+- `get_ship_ports`：港口清單
+- `get_ship_live`：即時到離港看板
+
+### 觀光 & 無障礙
+- `get_tourist_spots`：觀光景點
+- `get_taiwan_trip`：台灣好行路線
+- `get_sound_signals`：盲人有聲號誌位置
 
 ## 前置需求
 
-1. 至 [TDX 運輸資料流通服務](https://tdx.transportdata.tw/) 註冊會員
-2. 在會員中心 → 資料服務 → API 金鑰 取得 **Client ID** 與 **Client Secret**
+1. 至 [TDX](https://tdx.transportdata.tw/) 註冊會員
+2. 會員中心 → 資料服務 → API 金鑰 取得 Client ID / Client Secret
 
-## 安裝與執行
-
-建議使用 [uv](https://docs.astral.sh/uv/)：
+## 安裝
 
 ```bash
 git clone https://github.com/malilion/Taiwan-TDX-Transport-MCP-Server.git
 cd Taiwan-TDX-Transport-MCP-Server
 uv sync
 cp .env.example .env
-# 編輯 .env 填入 TDX_CLIENT_ID 與 TDX_CLIENT_SECRET
+# 填入 TDX_CLIENT_ID 與 TDX_CLIENT_SECRET
 ```
 
-## 各品牌 Agent 連線方式
+## 各品牌 Agent 連線
 
-本 Server 同時支援 **stdio**（本地）與 **Streamable HTTP**（遠端），任何支援 MCP 的 Agent 皆可使用。
-
-### 1. 本地 Agent（stdio）— Claude Desktop / Cursor / VS Code 等
+### 本地（stdio）— Claude Desktop / Cursor 等
 
 ```json
 {
@@ -64,67 +75,56 @@ cp .env.example .env
       "command": "uv",
       "args": ["run", "--directory", "/path/to/Taiwan-TDX-Transport-MCP-Server", "tdx-mcp"],
       "env": {
-        "TDX_CLIENT_ID": "your-client-id",
-        "TDX_CLIENT_SECRET": "your-client-secret"
+        "TDX_CLIENT_ID": "your-id",
+        "TDX_CLIENT_SECRET": "your-secret"
       }
     }
   }
 }
 ```
 
-### 2. 遠端／多 Agent 共用（Streamable HTTP）
+### 遠端（Streamable HTTP）— 多 Agent 共用
 
 ```bash
 export MCP_TRANSPORT=streamable-http
-export MCP_HOST=0.0.0.0   # 可選，預設 0.0.0.0
-export MCP_PORT=8000      # 可選，預設 8000
+export MCP_HOST=0.0.0.0
+export MCP_PORT=8000
 uv run tdx-mcp
 # 端點：http://<host>:8000/mcp
 ```
 
-客戶端設定範例：
-
 ```json
 {
   "mcpServers": {
-    "tdx": {
-      "url": "http://your-server:8000/mcp"
-    }
+    "tdx": { "url": "http://your-server:8000/mcp" }
   }
 }
 ```
 
-支援 Claude Desktop（新版）、Cursor、VS Code / Continue、ChatGPT（MCP）、Grok、自建 Agent 等。
-
 ## 使用範例
 
-- 「台北市 307 公車往台北車站還有幾分鐘？」
-- 「緯度 25.0478 經度 121.5170 附近 500 公尺有哪些 YouBike 可借？」
-- 「今天下午從台北到左營的高鐵班次與票價」
-- 「桃園機場現在出境航班有哪些？」
-- 「國道 1 號林口段現在塞不塞？有沒有事故？」
+- 「台北市 307 公車站牌順序與即時車輛位置」
+- 「今天下午台北到左營高鐵班次、票價與剩餘座位」
+- 「阿里山林業鐵路今天有哪些班次」
+- 「桃園機場現在出境航班與機場氣象」
+- 「基隆港附近船班與即時到離港」
+- 「高雄有哪些觀光景點與台灣好行路線」
+- 「國道 1 號林口段路況與道路事件」
+- 「附近有聲號誌位置」
 
-## 架構
+## 架構特點
 
-- **AuthManager**：自動 OAuth2 Client Credentials，Token 記憶體快取，過期前 5 分鐘刷新
-- **StaticCache**：台鐵／高鐵站名對照表本地快取（30 天）
-- **TdxClient**：httpx 非同步請求，429 指數退避重試，Timeout 15 秒
-- 縣市代碼自動映射（台北市／臺北市 → Taipei）
-- 支援 stdio 與 Streamable HTTP，可供各品牌 Agent 使用
-
-## 非功能需求
-
-- 低 Token 消耗：使用 `$format=JSON`、`$top`
-- 安全性：憑證僅從環境變數載入
-- 錯誤處理：清楚文字提示，不暴露 Secret
+- 自動 OAuth2 Token 快取與刷新
+- 站名／縣市正規化（台／臺、中英對照）
+- httpx 非同步 + 429 退避重試
+- 低 Token 消耗（`$format=JSON` + `$top`）
+- 同時支援 stdio 與 Streamable HTTP
 
 ## 開發里程碑
 
-- [x] Milestone 1：Auth、縣市映射、公車、YouBike
-- [x] Milestone 2：雙鐵時刻表 + 本地快取
-- [x] Milestone 3（Phase 2）：停車場、台鐵誤點、捷運即時看板
-- [x] Phase 3：國道路況（含道路事件） + Streamable HTTP
-- [x] 擴充：省道路況／事件、充電樁、機場航班、縣市路況／事件、船班、票價、多品牌 Agent 支援
+- [x] Phase 1–3（PRD）
+- [x] 路況、事件、充電、航班、縣市、船班、票價
+- [x] **v1.0 完整版**：公車全功能、AFR、機場氣象、航運港口／即時、觀光、有聲號誌、高鐵座位、路邊停車
 
 ## License
 

@@ -584,6 +584,273 @@ async def get_city_events(
         return f"查詢縣市道路事件失敗: {e}"
 
 
+
+@mcp.tool()
+async def get_bus_routes(city: str, keyword: Optional[str] = None, limit: int = 15) -> str:
+    """列出指定縣市的公車路線（可關鍵字篩選）。
+
+    Args:
+        city: 縣市名稱，例如「台北市」
+        keyword: 路線關鍵字（選填），例如「307」「紅」
+        limit: 回傳筆數上限
+    """
+    try:
+        items = await tdx.get_bus_routes(city, keyword, limit)
+        if not items:
+            return f"查無 {city} 公車路線。"
+        lines = [f"**{city} 公車路線**" + (f" (關鍵字: {keyword})" if keyword else "")]
+        for r in items:
+            lines.append(f"- {r['route']}: {r['start']} → {r['end']}" + (f" [{r['operator']}]" if r['operator'] else ""))
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢公車路線失敗: {e}"
+
+
+@mcp.tool()
+async def get_bus_stops(city: str, route_name: str, direction: Optional[int] = None) -> str:
+    """查詢公車路線的站牌順序。
+
+    Args:
+        city: 縣市名稱
+        route_name: 路線名稱，例如「307」
+        direction: 方向 0 或 1（選填）
+    """
+    try:
+        items = await tdx.get_bus_stops(city, route_name, direction)
+        if not items:
+            return f"查無 {city} {route_name} 站牌資料。"
+        lines = [f"**{city} {route_name} 站牌**"]
+        current_dir = None
+        for s in items:
+            if s["direction"] != current_dir:
+                current_dir = s["direction"]
+                lines.append(f"\n**方向 {current_dir}**")
+            lines.append(f"{s['seq']}. {s['stop']}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢站牌失敗: {e}"
+
+
+@mcp.tool()
+async def get_bus_schedule(city: str, route_name: str) -> str:
+    """查詢公車路線班表。
+
+    Args:
+        city: 縣市名稱
+        route_name: 路線名稱
+    """
+    try:
+        items = await tdx.get_bus_schedule(city, route_name)
+        if not items:
+            return f"查無 {city} {route_name} 班表。"
+        lines = [f"**{city} {route_name} 班表**"]
+        for sch in items:
+            times = ", ".join(str(t) for t in sch["times"][:6]) if sch["times"] else "無"
+            lines.append(f"- 方向 {sch['direction']}: {times}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢班表失敗: {e}"
+
+
+@mcp.tool()
+async def get_bus_realtime(city: str, route_name: Optional[str] = None, limit: int = 10) -> str:
+    """查詢公車即時車輛位置／到離站。
+
+    Args:
+        city: 縣市名稱
+        route_name: 路線名稱（選填，不填則列出該縣市部分車輛）
+        limit: 回傳筆數
+    """
+    try:
+        items = await tdx.get_bus_realtime(city, route_name, limit)
+        if not items:
+            return "查無即時公車資料。"
+        title = f"**{city} 即時公車**" + (f" ({route_name})" if route_name else "")
+        lines = [title]
+        for it in items:
+            lines.append(f"- {it['plate']} {it['route']} 方向{it['direction']} @ {it['stop']}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢即時公車失敗: {e}"
+
+
+@mcp.tool()
+async def get_afr_schedule(origin: Optional[str] = None, destination: Optional[str] = None, limit: int = 8) -> str:
+    """查詢阿里山林業鐵路（AFR）班表。
+
+    Args:
+        origin: 起站關鍵字（選填）
+        destination: 迄站關鍵字（選填）
+        limit: 回傳筆數
+    """
+    try:
+        items = await tdx.get_afr_schedule(origin, destination, limit)
+        if not items:
+            return "查無阿里山林業鐵路班表。"
+        lines = ["**阿里山林業鐵路班表**"]
+        for t in items:
+            lines.append(f"- {t['train_no']}: {t['origin']} {t['departure']} → {t['destination']} {t['arrival']}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢 AFR 失敗: {e}"
+
+
+@mcp.tool()
+async def get_airport_weather(airport: str) -> str:
+    """查詢機場氣象（METAR）。
+
+    Args:
+        airport: 機場 IATA 代碼，例如 TPE、TSA、KHH
+    """
+    try:
+        data = await tdx.get_airport_weather(airport)
+        if not data:
+            return f"查無 {airport} 機場氣象。"
+        lines = [f"**{airport.upper()} 機場氣象**"]
+        for k in ["Temperature", "WindSpeed", "Visibility", "Weather", "Cloud", "UpdateTime", "ObservationTime"]:
+            if k in data and data[k] is not None:
+                lines.append(f"- {k}: {data[k]}")
+        # fallback dump key fields
+        if len(lines) == 1:
+            lines.append(str(data)[:300])
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢機場氣象失敗: {e}"
+
+
+@mcp.tool()
+async def get_ship_ports(limit: int = 20) -> str:
+    """列出國內航運港口。"""
+    try:
+        items = await tdx.get_ship_ports(limit)
+        if not items:
+            return "查無港口資料。"
+        lines = ["**國內航運港口**"]
+        for p in items:
+            lines.append(f"- {p['name']} ({p['id']})")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢港口失敗: {e}"
+
+
+@mcp.tool()
+async def get_ship_live(limit: int = 10) -> str:
+    """查詢航運即時到離港看板。"""
+    try:
+        items = await tdx.get_ship_live(limit)
+        if not items:
+            return "查無即時船班到離港資料。"
+        lines = ["**航運即時到離港**"]
+        for s in items:
+            lines.append(f"- {s['port']}: {s['ship']} {s['status']} {s['time']}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢即時船班失敗: {e}"
+
+
+@mcp.tool()
+async def get_tourist_spots(city: Optional[str] = None, keyword: Optional[str] = None, limit: int = 8) -> str:
+    """查詢觀光景點。
+
+    Args:
+        city: 縣市（選填）
+        keyword: 關鍵字（選填）
+        limit: 筆數
+    """
+    try:
+        items = await tdx.get_tourist_spots(city, keyword, limit)
+        if not items:
+            return "查無觀光景點。"
+        title = "**觀光景點**" + (f" ({city})" if city else "") + (f" 關鍵字:{keyword}" if keyword else "")
+        lines = [title]
+        for s in items:
+            lines.append(f"- {s['name']}: {s['address']}")
+            if s["description"]:
+                lines.append(f"  {s['description'][:80]}...")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢景點失敗: {e}"
+
+
+@mcp.tool()
+async def get_taiwan_trip(limit: int = 10) -> str:
+    """列出台灣好行觀光公車路線。"""
+    try:
+        items = await tdx.get_taiwan_trip(limit)
+        if not items:
+            return "查無台灣好行路線。"
+        lines = ["**台灣好行路線**"]
+        for r in items:
+            lines.append(f"- {r['route']}: {r['start']} → {r['end']}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢台灣好行失敗: {e}"
+
+
+@mcp.tool()
+async def get_sound_signals(city: str, limit: int = 10) -> str:
+    """查詢指定縣市盲人有聲號誌位置（無障礙）。
+
+    Args:
+        city: 縣市名稱
+        limit: 筆數
+    """
+    try:
+        items = await tdx.get_sound_signals(city, limit)
+        if not items:
+            return f"查無 {city} 有聲號誌資料（或該縣市尚未提供）。"
+        lines = [f"**{city} 有聲號誌**"]
+        for it in items:
+            coord = f" ({it['lat']},{it['lon']})" if it["lat"] else ""
+            lines.append(f"- {it['location']}{coord}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢有聲號誌失敗: {e}"
+
+
+@mcp.tool()
+async def get_thsr_seats(origin: str, destination: str, train_date: Optional[str] = None) -> str:
+    """查詢高鐵剩餘座位。
+
+    Args:
+        origin: 起站中文名稱
+        destination: 迄站中文名稱
+        train_date: 日期 YYYY-MM-DD（選填，預設今天）
+    """
+    try:
+        items = await tdx.get_thsr_seats(origin, destination, train_date)
+        if not items:
+            return f"查無 {origin} → {destination} 高鐵座位資料。"
+        lines = [f"**高鐵 {origin} → {destination} 剩餘座位**"]
+        for it in items:
+            lines.append(f"- 車次 {it['train_no']} {it['departure']}: 剩餘 {it['available']}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢高鐵座位失敗: {e}"
+
+
+@mcp.tool()
+async def get_curbside_parking(city: str, limit: int = 8) -> str:
+    """查詢縣市路邊停車路段資訊。
+
+    Args:
+        city: 縣市名稱
+        limit: 筆數
+    """
+    try:
+        items = await tdx.get_curbside_parking(city, limit)
+        if not items:
+            return f"查無 {city} 路邊停車資料。"
+        lines = [f"**{city} 路邊停車**"]
+        for p in items:
+            fee = f" ({p['fee']})" if p["fee"] else ""
+            spaces = f" {p['spaces']} 格" if p["spaces"] else ""
+            lines.append(f"- {p['name']}{spaces}{fee}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢路邊停車失敗: {e}"
+
+
 def main():
     """Entry point for MCP server.
 

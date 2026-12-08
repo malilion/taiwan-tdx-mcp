@@ -1,6 +1,6 @@
 [project]
 name = "tdx-mcp"
-version = "0.5.0"
+version = "1.0.0"
 description = "Taiwan TDX Transport MCP Server - 交通部 TDX 運輸資料 MCP Server"
 readme = "README.md"
 requires-python = ">=3.10"
