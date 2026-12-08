@@ -146,3 +146,130 @@ class TdxClient:
         if after_time:
             trains = [t for t in trains if t.get("OriginStopTime", {}).get("DepartureTime", "99:99") >= after_time]
         return trains[:limit]
+
+    async def get_nearby_parking(self, lat: float, lon: float, radius: int = 1000, limit: int = 5, city: Optional[str] = None) -> list:
+        """Query nearby off-street parking lots with availability."""
+        from .mappings import normalize_city
+        # Prefer advanced NearBy if possible, fallback to city availability
+        try:
+            url = f"{BASE_URL}/advanced/v1/Parking/OffStreet/CarPark/NearBy"
+            params = {
+                "$format": "JSON",
+                "$spatialFilter": f"nearby({lat},{lon},{radius})",
+                "$top": limit * 2,
+            }
+            parks = await self._request("GET", url, params=params)
+            parks = parks if isinstance(parks, list) else []
+        except Exception:
+            parks = []
+
+        if not parks and city:
+            city_code = normalize_city(city)
+            avail_url = f"{BASE_URL}/basic/v1/Parking/OffStreet/ParkingAvailability/City/{city_code}"
+            static_url = f"{BASE_URL}/basic/v1/Parking/OffStreet/CarPark/City/{city_code}"
+            try:
+                avails = await self._request("GET", avail_url, params={"$format": "JSON", "$top": 50})
+                statics = await self._request("GET", static_url, params={"$format": "JSON", "$top": 100})
+                static_map = {s.get("CarParkID"): s for s in (statics or [])}
+                parks = []
+                for a in (avails or [])[:limit]:
+                    sid = a.get("CarParkID")
+                    s = static_map.get(sid, {})
+                    parks.append({**s, **a})
+            except Exception:
+                pass
+
+        results = []
+        for p in parks[:limit]:
+            results.append({
+                "name": p.get("CarParkName", {}).get("Zh_tw", p.get("CarParkName", "未知停車場")),
+                "available": p.get("AvailableSpaces", p.get("AvailableSpacesDetail", {}).get("General", 0)),
+                "total": p.get("TotalSpaces", 0),
+                "lat": p.get("CarParkPosition", {}).get("PositionLat"),
+                "lon": p.get("CarParkPosition", {}).get("PositionLon"),
+                "address": p.get("Address", ""),
+            })
+        return results
+
+    async def get_tra_live_delay(self, station: Optional[str] = None, train_no: Optional[str] = None) -> list:
+        """Get TRA live board with delays."""
+        if train_no:
+            url = f"{BASE_URL}/basic/v3/Rail/TRA/TrainLiveBoard/TrainNo/{train_no}"
+            data = await self._request("GET", url, params={"$format": "JSON"})
+            return [data] if isinstance(data, dict) else data or []
+
+        # Station live board
+        url = f"{BASE_URL}/basic/v3/Rail/TRA/StationLiveBoard"
+        params = {"$format": "JSON", "$top": 30}
+        if station:
+            # Resolve station if needed, but for simplicity use filter if ID known
+            from .cache import normalize_name
+            stations = await self.get_stations("TRA")
+            target = normalize_name(station)
+            station_id = None
+            for s in stations:
+                if normalize_name(s.get("StationName", {}).get("Zh_tw", "")) == target:
+                    station_id = s.get("StationID")
+                    break
+            if station_id:
+                params["$filter"] = f"StationID eq '{station_id}'"
+        data = await self._request("GET", url, params=params)
+        return data if isinstance(data, list) else []
+
+    async def get_mrt_live_board(self, system: str, station: Optional[str] = None) -> list:
+        """Get metro live board. system: TRTC, KRTC, TYMC, etc."""
+        url = f"{BASE_URL}/basic/v2/Rail/Metro/LiveBoard/{system.upper()}"
+        params = {"$format": "JSON", "$top": 50}
+        if station:
+            params["$filter"] = f"contains(StationName/Zh_tw,'{station}') or StationID eq '{station}'"
+        data = await self._request("GET", url, params=params)
+        return data if isinstance(data, list) else []
+
+    async def get_freeway_traffic(
+        self,
+        keyword: Optional[str] = None,
+        limit: int = 20,
+        only_congested: bool = False,
+    ) -> list:
+        """Get live freeway (國道) section traffic from TDX.
+
+        Endpoint: /basic/v2/Road/Traffic/Live/Freeway
+        """
+        url = f"{BASE_URL}/basic/v2/Road/Traffic/Live/Freeway"
+        params = {"$format": "JSON", "$top": min(limit * 3, 100)}
+        data = await self._request("GET", url, params=params)
+        items = data if isinstance(data, list) else []
+
+        if keyword:
+            kw = keyword.replace("臺", "台").lower()
+            items = [
+                it for it in items
+                if kw in (it.get("SectionName", {}).get("Zh_tw", "") or "").replace("臺", "台").lower()
+                or kw in (it.get("SectionID", "") or "").lower()
+            ]
+
+        results = []
+        for it in items:
+            speed = it.get("TravelSpeed") or it.get("Speed") or it.get("AverageSpeed")
+            level = it.get("CongestionLevel") or it.get("CongestionLevelID") or ""
+            travel_time = it.get("TravelTime") or it.get("TravelTimeMinute")
+            results.append({
+                "section_id": it.get("SectionID", ""),
+                "name": it.get("SectionName", {}).get("Zh_tw", it.get("SectionName", "")),
+                "speed": speed,
+                "congestion": level,
+                "travel_time": travel_time,
+                "update_time": it.get("UpdateTime") or it.get("DataCollectTime"),
+                "direction": it.get("Direction") or it.get("LinkDirection"),
+            })
+
+        if only_congested:
+            results = [
+                r for r in results
+                if (isinstance(r["speed"], (int, float)) and r["speed"] < 60)
+                or (isinstance(r["congestion"], str) and any(x in str(r["congestion"]).lower() for x in ["壅", "塞", "heavy", "congest"]))
+            ]
+
+        results.sort(key=lambda r: r["speed"] if isinstance(r["speed"], (int, float)) else 999)
+        return results[:limit]
+

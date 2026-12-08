@@ -6,11 +6,15 @@
 
 作者：Malilion <malilion.dev@gmail.com>
 
-## 功能（Phase 1）
+## 功能（Phase 1 + Phase 2 + Phase 3）
 
 - **get_bus_eta**：查詢指定縣市公車路線的即時預估到站時間（支援中文縣市、站牌關鍵字、方向）
 - **find_nearby_youbike**：依經緯度查詢附近 YouBike 站點與即時可借/可還數量
 - **query_train_schedule**：以中文站名查詢台鐵（TRA）或高鐵（THSR）時刻表，自動處理「台/臺」字體
+- **find_nearby_parking**：依經緯度查詢附近路外停車場剩餘車位
+- **get_tra_live_delay**：查詢台鐵即時到離站看板與誤點分鐘數
+- **get_mrt_live_board**：查詢台北／高雄／桃園等捷運即時到站看板
+- **get_freeway_traffic**：查詢國道（高速公路）即時路況，支援關鍵字篩選與壅塞排序
 
 ## 前置需求
 
@@ -55,6 +59,18 @@ cp .env.example .env
 
 或使用 `python -m` / 直接執行 `src/tdx_mcp/server.py`。
 
+### 遠端部署（Streamable HTTP）
+
+設定環境變數後以 HTTP 模式啟動：
+
+```bash
+export MCP_TRANSPORT=streamable-http
+uv run tdx-mcp
+# 預設監聽 http://127.0.0.1:8000/mcp
+```
+
+客戶端可透過 URL 連線（例如 Cursor / Claude 支援 HTTP MCP）。
+
 ## 使用範例
 
 - 「台北市 307 公車往台北車站還有幾分鐘？」
@@ -78,7 +94,8 @@ cp .env.example .env
 
 - [x] Milestone 1：Auth、縣市映射、公車、YouBike
 - [x] Milestone 2：雙鐵時刻表 + 本地快取
-- [ ] Milestone 3：停車場、誤點、429 優化、完整文件（Phase 2/3）
+- [x] Milestone 3（Phase 2）：停車場、台鐵誤點、捷運即時看板
+- [x] Phase 3：國道路況 + Streamable HTTP 遠端部署
 
 ## License
 

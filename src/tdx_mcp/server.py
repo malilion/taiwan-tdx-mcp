@@ -11,7 +11,7 @@ from .client import TdxClient
 
 mcp = FastMCP(
     "Taiwan TDX Transport MCP Server",
-    instructions="查詢台灣交通部 TDX 運輸資料：公車到站、YouBike、台鐵/高鐵時刻表。需要設定 TDX_CLIENT_ID 與 TDX_CLIENT_SECRET。",
+    instructions="查詢台灣交通部 TDX 運輸資料：公車到站、YouBike、台鐵/高鐵時刻表、停車場、捷運看板、國道路況。需要設定 TDX_CLIENT_ID 與 TDX_CLIENT_SECRET。",
 )
 
 auth = AuthManager()
@@ -162,10 +162,144 @@ async def query_train_schedule(
         return f"查詢時刻表失敗: {e}"
 
 
+@mcp.tool()
+async def find_nearby_parking(
+    lat: float,
+    lon: float,
+    radius: int = 1000,
+    limit: int = 5,
+    city: Optional[str] = None,
+) -> str:
+    """查詢指定經緯度附近的路外停車場剩餘車位與基本資訊。
+
+    Args:
+        lat: 緯度
+        lon: 經度
+        radius: 搜尋半徑（公尺），預設 1000
+        limit: 回傳數量上限，預設 5
+        city: 縣市名稱（選填，用於輔助查詢）
+    """
+    try:
+        parks = await tdx.get_nearby_parking(lat, lon, radius, limit, city)
+        if not parks:
+            return f"半徑 {radius} 公尺內查無停車場資料。"
+
+        lines = [f"**附近停車場** (半徑 {radius}m)"]
+        for p in parks:
+            avail = p.get("available", "未知")
+            total = p.get("total", "")
+            extra = f" / {total}" if total else ""
+            lines.append(f"- {p['name']}: 剩餘 {avail}{extra} 車位")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢停車場失敗: {e}"
+
+
+@mcp.tool()
+async def get_tra_live_delay(
+    station: Optional[str] = None,
+    train_no: Optional[str] = None,
+) -> str:
+    """查詢台鐵即時到離站看板與誤點資訊。
+
+    Args:
+        station: 車站名稱（如「台北」「板橋」），查該站即時看板
+        train_no: 車次號碼，查特定列車即時動態與誤點
+    """
+    try:
+        if not station and not train_no:
+            return "請提供 station 或 train_no 其中一個參數。"
+
+        items = await tdx.get_tra_live_delay(station, train_no)
+        if not items:
+            return "查無即時資料。"
+
+        lines = ["**台鐵即時動態**"]
+        for item in items[:15]:
+            no = item.get("TrainNo", "")
+            delay = item.get("DelayTime", 0)
+            delay_text = f"誤點 {delay} 分" if delay and delay > 0 else "準點"
+            station_name = item.get("StationName", {}).get("Zh_tw", item.get("StationID", ""))
+            lines.append(f"- {no} @ {station_name}: {delay_text}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢台鐵即時失敗: {e}"
+
+
+@mcp.tool()
+async def get_mrt_live_board(
+    system: str,
+    station: Optional[str] = None,
+) -> str:
+    """查詢捷運即時到站看板。
+
+    Args:
+        system: 捷運系統代碼，例如 TRTC（台北）、KRTC（高雄）、TYMC（桃園機場）、TMRT（台中）
+        station: 車站名稱或代碼（選填）
+    """
+    try:
+        items = await tdx.get_mrt_live_board(system, station)
+        if not items:
+            return f"查無 {system} 即時看板資料。注意：部分系統（如台北捷運）僅在到站時才提供預估時間。"
+
+        lines = [f"**{system} 捷運即時看板**"]
+        for item in items[:20]:
+            st = item.get("StationName", {}).get("Zh_tw", item.get("StationID", ""))
+            est = item.get("EstimateTime")
+            est_text = f"{est} 分" if est is not None else "到站中或未知"
+            direction = item.get("TripHeadSign", "") or item.get("DestinationStationName", {}).get("Zh_tw", "")
+            lines.append(f"- {st} → {direction}: {est_text}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢捷運看板失敗: {e}"
+
+
+@mcp.tool()
+async def get_freeway_traffic(
+    keyword: Optional[str] = None,
+    limit: int = 15,
+    only_congested: bool = True,
+) -> str:
+    """查詢國道（高速公路）即時路況，依壅塞程度排序。
+
+    Args:
+        keyword: 路段關鍵字，例如「國道1號」「林口」「新竹」
+        limit: 回傳路段筆數上限，預設 15
+        only_congested: 是否只顯示可能壅塞的路段（車速低或壅塞等級），預設 True
+    """
+    try:
+        items = await tdx.get_freeway_traffic(keyword, limit, only_congested)
+        if not items:
+            return "查無符合條件的國道路況資料。"
+
+        lines = ["**國道即時路況**" + (f" (關鍵字: {keyword})" if keyword else "")]
+        for it in items:
+            speed_txt = f"{it['speed']} km/h" if it["speed"] is not None else "未知"
+            cong = it["congestion"] or ""
+            time_txt = f"，旅行時間 {it['travel_time']} 分" if it["travel_time"] else ""
+            lines.append(
+                f"- {it['name']} ({it['section_id']}): 車速 {speed_txt}{time_txt} {cong}".strip()
+            )
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢國道路況失敗: {e}"
+
+
 def main():
-    """Entry point for MCP server (stdio)."""
-    mcp.run(transport="stdio")
+    """Entry point for MCP server.
+
+    Default: stdio (for Claude Desktop / Cursor).
+    Set environment variable MCP_TRANSPORT=streamable-http to run as HTTP server
+    (accessible at http://127.0.0.1:8000/mcp by default).
+    """
+    import os
+    transport = os.getenv("MCP_TRANSPORT", "stdio")
+    if transport in ("http", "streamable-http"):
+        mcp.run(transport="streamable-http")
+    else:
+        mcp.run(transport="stdio")
 
 
 if __name__ == "__main__":
     main()
+
