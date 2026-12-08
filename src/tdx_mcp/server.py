@@ -428,6 +428,71 @@ async def find_nearby_ev_chargers(
         return f"查詢充電站失敗: {e}"
 
 
+
+@mcp.tool()
+async def get_flight_board(
+    airport: str,
+    direction: str = "departure",
+    limit: int = 15,
+) -> str:
+    """查詢機場即時航班看板（出境或入境）。
+
+    Args:
+        airport: 機場代碼或中文名稱，例如 TPE、桃園、TSA、松山、KHH、高雄、RMQ、台中
+        direction: departure（出境/起飛）或 arrival（入境/抵達），預設 departure
+        limit: 回傳航班筆數上限，預設 15
+    """
+    try:
+        flights = await tdx.get_flight_board(airport, direction, limit)
+        if not flights:
+            return f"查無 {airport} {direction} 航班資料，或該機場目前無即時看板。"
+
+        dir_text = "出境" if direction.lower() in ("departure", "departures", "出境", "起飛") else "入境"
+        lines = [f"**{airport.upper()} 機場即時{dir_text}看板**"]
+        for f in flights:
+            status = f" [{f['status']}]" if f["status"] else ""
+            time_info = f["scheduled"] or ""
+            if f["actual"] and f["actual"] != f["scheduled"]:
+                time_info += f" → {f['actual']}"
+            gate = f" 閘門 {f['gate']}" if f["gate"] else ""
+            term = f" 航廈 {f['terminal']}" if f["terminal"] else ""
+            other = f" ↔ {f['other_airport']}" if f["other_airport"] else ""
+            lines.append(f"- {f['flight']}{other}: {time_info}{term}{gate}{status}".strip())
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢航班看板失敗: {e}"
+
+
+@mcp.tool()
+async def get_city_traffic(
+    city: str,
+    keyword: Optional[str] = None,
+    limit: int = 10,
+    only_congested: bool = True,
+) -> str:
+    """查詢指定縣市的道路即時路況（車速與壅塞）。
+
+    Args:
+        city: 縣市名稱，例如「台北市」「臺中市」「高雄市」
+        keyword: 路段關鍵字（選填）
+        limit: 回傳路段筆數上限，預設 10
+        only_congested: 是否只顯示可能壅塞路段，預設 True
+    """
+    try:
+        items = await tdx.get_city_traffic(city, keyword, limit, only_congested)
+        if not items:
+            return f"查無 {city} 路況資料，或該縣市尚未提供即時路段資訊。"
+
+        lines = [f"**{city} 即時路況**" + (f" (關鍵字: {keyword})" if keyword else "")]
+        for it in items:
+            speed_txt = f"{it['speed']} km/h" if it["speed"] is not None else "未知"
+            cong = it["congestion"] or ""
+            lines.append(f"- {it['name']}: 車速 {speed_txt} {cong}".strip())
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢縣市路況失敗: {e}"
+
+
 def main():
     """Entry point for MCP server.
 

@@ -466,3 +466,105 @@ class TdxClient:
             except Exception:
                 continue
         return []
+
+    async def get_flight_board(
+        self,
+        airport: str,
+        direction: str = "departure",
+        limit: int = 20,
+    ) -> list:
+        """Live airport departure or arrival board.
+
+        airport: IATA code, e.g. TPE, TSA, KHH, RMQ, TNN
+        direction: departure or arrival
+        """
+        iata = airport.upper().strip()
+        # Common Chinese name mapping
+        name_map = {
+            "桃園": "TPE", "桃園機場": "TPE", "台灣桃園": "TPE",
+            "松山": "TSA", "松山機場": "TSA",
+            "高雄": "KHH", "高雄小港": "KHH",
+            "台中": "RMQ", "臺中": "RMQ", "清泉崗": "RMQ",
+            "台南": "TNN", "臺南": "TNN",
+            "花蓮": "HUN", "金門": "KNH", "馬公": "MZG", "澎湖": "MZG",
+        }
+        iata = name_map.get(airport, iata)
+        if len(iata) > 3:
+            iata = iata[:3].upper()
+
+        dir_path = "Departure" if direction.lower() in ("departure", "departures", "出境", "起飛") else "Arrival"
+        url = f"{BASE_URL}/basic/v2/Air/FIDS/Airport/{dir_path}/{iata}"
+        params = {"$format": "JSON", "$top": limit}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else (data.get("Flights") or data.get("Items") or [] if isinstance(data, dict) else [])
+
+        results = []
+        for f in items[:limit]:
+            airline = f.get("AirlineID") or f.get("AirlineCode") or ""
+            flight_no = f.get("FlightNumber") or f.get("FlightNo") or ""
+            status = f.get("FlightStatus") or f.get("Status") or f.get("Remark") or ""
+            scheduled = f.get("ScheduleTime") or f.get("ScheduledTime") or f.get("DepartureTime") or f.get("ArrivalTime") or ""
+            actual = f.get("ActualTime") or f.get("ActualDepartureTime") or f.get("ActualArrivalTime") or ""
+            terminal = f.get("Terminal") or ""
+            gate = f.get("Gate") or f.get("DepartureGate") or f.get("ArrivalGate") or ""
+            dest = f.get("DestinationAirportID") or f.get("ArrivalAirportID") or f.get("DepartureAirportID") or ""
+            results.append({
+                "flight": f"{airline}{flight_no}".strip(),
+                "airline": airline,
+                "status": status,
+                "scheduled": scheduled,
+                "actual": actual,
+                "terminal": terminal,
+                "gate": gate,
+                "other_airport": dest,
+            })
+        return results
+
+    async def get_city_traffic(
+        self,
+        city: str,
+        keyword: Optional[str] = None,
+        limit: int = 15,
+        only_congested: bool = True,
+    ) -> list:
+        """Live city road section traffic."""
+        from .mappings import normalize_city
+        city_code = normalize_city(city)
+        url = f"{BASE_URL}/basic/v2/Road/Traffic/Live/City/{city_code}"
+        params = {"$format": "JSON", "$top": min(limit * 3, 80)}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else []
+
+        if keyword:
+            kw = keyword.replace("臺", "台").lower()
+            items = [
+                it for it in items
+                if kw in (it.get("SectionName", {}).get("Zh_tw", "") or "").replace("臺", "台").lower()
+            ]
+
+        results = []
+        for it in items:
+            speed = it.get("TravelSpeed") or it.get("Speed") or it.get("AverageSpeed")
+            level = it.get("CongestionLevel") or it.get("CongestionLevelID") or ""
+            results.append({
+                "name": it.get("SectionName", {}).get("Zh_tw", it.get("SectionName", "")),
+                "speed": speed,
+                "congestion": level,
+                "section_id": it.get("SectionID", ""),
+            })
+
+        if only_congested:
+            results = [
+                r for r in results
+                if (isinstance(r["speed"], (int, float)) and r["speed"] < 40)
+                or (isinstance(r["congestion"], str) and any(x in str(r["congestion"]).lower() for x in ["壅", "塞", "heavy"]))
+            ]
+
+        results.sort(key=lambda r: r["speed"] if isinstance(r["speed"], (int, float)) else 999)
+        return results[:limit]

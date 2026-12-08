@@ -19,6 +19,8 @@
 - **get_road_traffic**：查詢國道或省道即時路況（network=freeway/highway）
 - **get_road_events**：查詢國道或省道即時道路事件
 - **find_nearby_ev_chargers**：依經緯度查詢附近電動車充電站
+- **get_flight_board**：查詢機場即時出境/入境航班看板（TPE、TSA、KHH 等）
+- **get_city_traffic**：查詢指定縣市道路即時路況
 
 ## 前置需求
 
@@ -135,7 +137,7 @@ uv run tdx-mcp
 - [x] Milestone 2：雙鐵時刻表 + 本地快取
 - [x] Milestone 3（Phase 2）：停車場、台鐵誤點、捷運即時看板
 - [x] Phase 3：國道路況（含道路事件） + Streamable HTTP 遠端部署
-- [x] 擴充：省道路況／事件、充電樁、多品牌 Agent 支援
+- [x] 擴充：省道路況／事件、充電樁、機場航班看板、縣市路況、多品牌 Agent 支援
 
 ## License
 
