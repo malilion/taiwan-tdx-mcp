@@ -6,8 +6,22 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-CACHE_DIR = Path(__file__).parent.parent.parent / "cache"
-CACHE_DIR.mkdir(exist_ok=True)
+
+def _default_cache_dir() -> Path:
+    """Resolve the cache directory: $TDX_CACHE_DIR, else $XDG_CACHE_HOME/tdx-mcp, else ~/.cache/tdx-mcp."""
+    override = os.getenv("TDX_CACHE_DIR")
+    if override:
+        return Path(override).expanduser()
+    base = os.getenv("XDG_CACHE_HOME") or (Path.home() / ".cache")
+    return Path(base).expanduser() / "tdx-mcp"
+
+
+CACHE_DIR = _default_cache_dir()
+try:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass  # save_cache/load_cache already tolerate a missing or unwritable directory
+
 STATION_TTL = 30 * 24 * 3600  # 30 days
 
 

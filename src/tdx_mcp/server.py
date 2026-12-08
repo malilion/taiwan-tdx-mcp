@@ -11,7 +11,7 @@ from .client import TdxClient
 
 mcp = FastMCP(
     "Taiwan TDX Transport MCP Server",
-    instructions="查詢台灣交通部 TDX 運輸資料：公車、YouBike、台鐵/高鐵、停車場、捷運、國道/省道路況與事件、充電樁。需要設定 TDX_CLIENT_ID 與 TDX_CLIENT_SECRET。支援 stdio 與 Streamable HTTP，可供各品牌 Agent 使用。",
+    instructions="查詢台灣交通部 TDX 運輸資料：市區公車與公路客運、YouBike、台鐵/高鐵、停車場、捷運、國道/省道路況與事件、充電樁、航班、船班、觀光。「附近」類工具可直接傳地名或地址（place），不必先換算經緯度。需要設定 TDX_CLIENT_ID 與 TDX_CLIENT_SECRET。支援 stdio 與 Streamable HTTP，可供各品牌 Agent 使用。",
 )
 
 auth = AuthManager()
@@ -39,6 +39,25 @@ def _status_text(item: dict) -> str:
     return mapping.get(status, "未知")
 
 
+async def _resolve_location(
+    lat: Optional[float], lon: Optional[float], place: Optional[str]
+) -> tuple[Optional[float], Optional[float], str]:
+    """Return (lat, lon, label). Uses lat/lon when given, otherwise geocodes `place`.
+
+    On failure lat/lon are None and label holds an error message for the user.
+    """
+    if lat is not None and lon is not None:
+        return lat, lon, f"{lat:.5f}, {lon:.5f}"
+    if not place:
+        return None, None, "請提供 place（地名或地址），或同時提供 lat 與 lon。"
+    hits = await tdx.geocode(place, limit=1)
+    if not hits:
+        return None, None, f"找不到「{place}」的位置，請改用更完整的地址或地標名稱，或直接提供經緯度。"
+    h = hits[0]
+    label = h["name"] or h["address"] or place
+    return h["lat"], h["lon"], label
+
+
 @mcp.tool()
 async def get_bus_eta(
     city: str,
@@ -46,11 +65,11 @@ async def get_bus_eta(
     stop_keyword: Optional[str] = None,
     direction: Optional[int] = None,
 ) -> str:
-    """查詢指定縣市與公車路線的即時預估到站時間。
+    """查詢市區公車或公路客運路線的即時預估到站時間。
 
     Args:
-        city: 縣市名稱（支援「台北市」「臺北市」「Taipei」等）
-        route_name: 公車路線名稱，例如 307、藍15
+        city: 縣市名稱（支援「台北市」「臺北市」「Taipei」等）；查國道／公路客運請填「公路客運」
+        route_name: 公車路線名稱，例如 307、藍15、1610
         stop_keyword: 站牌關鍵字篩選，例如「台北車站」
         direction: 方向，0=去程、1=返程，未填則雙向
     """
@@ -74,27 +93,32 @@ async def get_bus_eta(
 
 @mcp.tool()
 async def find_nearby_youbike(
-    lat: float,
-    lon: float,
+    place: Optional[str] = None,
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
     radius: int = 500,
     limit: int = 5,
 ) -> str:
-    """根據經緯度查詢附近 YouBike 站點與即時可借/可還數量。
+    """查詢附近 YouBike 站點與即時可借/可還數量。
 
-    請先將地標轉換為經緯度後再呼叫此工具。
+    給 place（地名或地址）即可，或直接給 lat/lon。
 
     Args:
-        lat: 緯度，例如 25.0478
+        place: 地名或地址，例如「台北車站」「台北市信義區市府路1號」
+        lat: 緯度，例如 25.0478（與 lon 一起提供時優先使用）
         lon: 經度，例如 121.5170
         radius: 搜尋半徑（公尺），預設 500，建議上限 1000
         limit: 回傳站點數量上限，預設 5
     """
     try:
+        lat, lon, where = await _resolve_location(lat, lon, place)
+        if lat is None:
+            return where
         stations = await tdx.get_nearby_youbike(lat, lon, radius, limit)
         if not stations:
-            return f"半徑 {radius} 公尺內查無 YouBike 站點。"
+            return f"{where} 半徑 {radius} 公尺內查無 YouBike 站點。"
 
-        lines = [f"**附近 YouBike 站點** (半徑 {radius}m)"]
+        lines = [f"**{where} 附近 YouBike 站點** (半徑 {radius}m)"]
         for s in stations:
             status = "營運中" if s.get("service_status") == 1 else "暫停或停用"
             detail = s.get("available_rent_detail") or {}
@@ -164,27 +188,34 @@ async def query_train_schedule(
 
 @mcp.tool()
 async def find_nearby_parking(
-    lat: float,
-    lon: float,
+    place: Optional[str] = None,
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
     radius: int = 1000,
     limit: int = 5,
     city: Optional[str] = None,
 ) -> str:
-    """查詢指定經緯度附近的路外停車場剩餘車位與基本資訊。
+    """查詢附近路外停車場剩餘車位與基本資訊。
+
+    給 place（地名或地址）即可，或直接給 lat/lon。
 
     Args:
-        lat: 緯度
+        place: 地名或地址，例如「台中車站」「高雄市前金區中正四路211號」
+        lat: 緯度（與 lon 一起提供時優先使用）
         lon: 經度
         radius: 搜尋半徑（公尺），預設 1000
         limit: 回傳數量上限，預設 5
         city: 縣市名稱（選填，用於輔助查詢）
     """
     try:
+        lat, lon, where = await _resolve_location(lat, lon, place)
+        if lat is None:
+            return where
         parks = await tdx.get_nearby_parking(lat, lon, radius, limit, city)
         if not parks:
-            return f"半徑 {radius} 公尺內查無停車場資料。"
+            return f"{where} 半徑 {radius} 公尺內查無停車場資料。"
 
-        lines = [f"**附近停車場** (半徑 {radius}m)"]
+        lines = [f"**{where} 附近停車場** (半徑 {radius}m)"]
         for p in parks:
             avail = p.get("available", "未知")
             total = p.get("total", "")
@@ -391,27 +422,32 @@ async def get_road_events(
 
 @mcp.tool()
 async def find_nearby_ev_chargers(
-    lat: float,
-    lon: float,
+    place: Optional[str] = None,
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
     radius: int = 1000,
     limit: int = 5,
 ) -> str:
-    """根據經緯度查詢附近電動車充電站。
+    """查詢附近電動車充電站。TDX 充電樁資料涵蓋範圍依縣市而異。
 
-    請先將地標轉換為經緯度後再呼叫。TDX 充電樁資料涵蓋範圍依縣市而異。
+    給 place（地名或地址）即可，或直接給 lat/lon。
 
     Args:
-        lat: 緯度，例如 25.0478
+        place: 地名或地址，例如「新竹科學園區」
+        lat: 緯度，例如 25.0478（與 lon 一起提供時優先使用）
         lon: 經度，例如 121.5170
         radius: 搜尋半徑（公尺），預設 1000
         limit: 回傳站點數量上限，預設 5
     """
     try:
+        lat, lon, where = await _resolve_location(lat, lon, place)
+        if lat is None:
+            return where
         stations = await tdx.get_nearby_ev_chargers(lat, lon, radius, limit)
         if not stations:
-            return f"半徑 {radius} 公尺內查無充電站，或該區域尚未提供 TDX 充電樁資料。"
+            return f"{where} 半徑 {radius} 公尺內查無充電站，或該區域尚未提供 TDX 充電樁資料。"
 
-        lines = [f"**附近電動車充電站** (半徑 {radius}m)"]
+        lines = [f"**{where} 附近電動車充電站** (半徑 {radius}m)"]
         for s in stations:
             avail = s.get("available")
             total = s.get("total")
@@ -587,11 +623,11 @@ async def get_city_events(
 
 @mcp.tool()
 async def get_bus_routes(city: str, keyword: Optional[str] = None, limit: int = 15) -> str:
-    """列出指定縣市的公車路線（可關鍵字篩選）。
+    """列出指定縣市的公車路線，或公路客運路線（可關鍵字篩選）。
 
     Args:
-        city: 縣市名稱，例如「台北市」
-        keyword: 路線關鍵字（選填），例如「307」「紅」
+        city: 縣市名稱，例如「台北市」；查國道／公路客運請填「公路客運」
+        keyword: 路線關鍵字（選填），例如「307」「紅」「1610」
         limit: 回傳筆數上限
     """
     try:
@@ -611,7 +647,7 @@ async def get_bus_stops(city: str, route_name: str, direction: Optional[int] = N
     """查詢公車路線的站牌順序。
 
     Args:
-        city: 縣市名稱
+        city: 縣市名稱；查國道／公路客運請填「公路客運」
         route_name: 路線名稱，例如「307」
         direction: 方向 0 或 1（選填）
     """
@@ -636,7 +672,7 @@ async def get_bus_schedule(city: str, route_name: str) -> str:
     """查詢公車路線班表。
 
     Args:
-        city: 縣市名稱
+        city: 縣市名稱；查國道／公路客運請填「公路客運」
         route_name: 路線名稱
     """
     try:
@@ -657,7 +693,7 @@ async def get_bus_realtime(city: str, route_name: Optional[str] = None, limit: i
     """查詢公車即時車輛位置／到離站。
 
     Args:
-        city: 縣市名稱
+        city: 縣市名稱；查國道／公路客運請填「公路客運」
         route_name: 路線名稱（選填，不填則列出該縣市部分車輛）
         limit: 回傳筆數
     """
@@ -672,6 +708,162 @@ async def get_bus_realtime(city: str, route_name: Optional[str] = None, limit: i
         return "\n".join(lines)
     except Exception as e:
         return f"查詢即時公車失敗: {e}"
+
+
+_DIRECTION_TEXT = {0: "去程", 1: "返程", 2: "迴圈", 10: "循環線"}
+_FARE_CLASS = {1: "成人", 2: "學生", 3: "孩童", 4: "敬老", 5: "愛心", 6: "愛心孩童", 7: "愛心優待"}
+_TICKET_TYPE = {1: "一般票", 2: "來回票", 3: "電子票證", 4: "回數票", 5: "定期票"}
+
+
+def _fare_text(fares: list, max_items: int = 4) -> str:
+    parts = []
+    for f in (fares or [])[:max_items]:
+        price = f.get("Price")
+        if price is None or price < 0:
+            continue
+        label = f.get("FareName") or "/".join(
+            x for x in (_TICKET_TYPE.get(f.get("TicketType"), ""), _FARE_CLASS.get(f.get("FareClass"), "")) if x
+        )
+        parts.append(f"{label or '票價'} {price} 元")
+    return "、".join(parts) or "無票價資料"
+
+
+def _stop_name(stop: dict) -> str:
+    name = (stop or {}).get("StopName", "")
+    return name.get("Zh_tw", "") if isinstance(name, dict) else (name or "")
+
+
+@mcp.tool()
+async def geocode_place(query: str, limit: int = 3) -> str:
+    """把地名、地標或地址轉成經緯度（TDX 地理編碼）。
+
+    「附近」類工具已可直接傳 place，通常不必先呼叫此工具；需要座標本身時再用。
+
+    Args:
+        query: 地名、地標或地址，例如「台北101」「台北市信義區市府路1號」
+        limit: 回傳筆數上限，預設 3
+    """
+    try:
+        hits = await tdx.geocode(query, limit)
+        if not hits:
+            return f"找不到「{query}」的位置，請改用更完整的地址或地標名稱。"
+        lines = [f"**「{query}」定位結果**"]
+        for h in hits:
+            name = h["name"] or h["address"]
+            addr = f"（{h['address']}）" if h["address"] and h["address"] != name else ""
+            lines.append(f"- {name}{addr}: {h['lat']:.6f}, {h['lon']:.6f}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"地理編碼失敗: {e}"
+
+
+@mcp.tool()
+async def get_bus_fare(
+    city: str,
+    route_name: str,
+    origin_stop: Optional[str] = None,
+    destination_stop: Optional[str] = None,
+) -> str:
+    """查詢市區公車或公路客運的路線票價。
+
+    Args:
+        city: 縣市名稱；查國道／公路客運請填「公路客運」
+        route_name: 路線名稱，例如「307」「1610」
+        origin_stop: 上車站關鍵字（選填，用於起迄站計費的路線，例如公路客運）
+        destination_stop: 下車站關鍵字（選填）
+    """
+    try:
+        items = await tdx.get_bus_fare(city, route_name)
+        if not items:
+            return f"查無 {city} {route_name} 的票價資料。"
+
+        lines = [f"**{city} {route_name} 票價**"]
+        for it in items[:3]:
+            sub = it.get("SubRouteName") or ""
+            if sub and sub != route_name:
+                lines.append(f"\n**{sub}**")
+            if it.get("IsFreeBus") == 1:
+                lines.append("- 免費公車")
+                continue
+
+            for sec in it.get("SectionFares") or []:
+                lines.append(f"- 段次計費: {_fare_text(sec.get('Fares'))}")
+
+            pairs = []
+            for od in it.get("ODFares") or []:
+                o, d = _stop_name(od.get("OriginStop")), _stop_name(od.get("DestinationStop"))
+                if origin_stop and origin_stop.replace("臺", "台") not in o.replace("臺", "台"):
+                    continue
+                if destination_stop and destination_stop.replace("臺", "台") not in d.replace("臺", "台"):
+                    continue
+                pairs.append(f"- {o} → {d}: {_fare_text(od.get('Fares'))}")
+            for st in it.get("StageFares") or []:
+                o, d = _stop_name(st.get("OriginStage")), _stop_name(st.get("DestinationStage"))
+                pairs.append(f"- {o} → {d}: {_fare_text(st.get('Fares'))}")
+
+            if pairs:
+                shown = pairs[:15]
+                lines.extend(shown)
+                if len(pairs) > len(shown):
+                    lines.append(f"…另有 {len(pairs) - len(shown)} 組起迄票價，可用 origin_stop / destination_stop 篩選。")
+            elif (origin_stop or destination_stop) and not it.get("SectionFares"):
+                lines.append("- 查無符合的起迄站票價")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢公車票價失敗: {e}"
+
+
+@mcp.tool()
+async def get_bus_first_last(city: str, route_name: str) -> str:
+    """查詢市區公車或公路客運路線的首末班車時間。
+
+    Args:
+        city: 縣市名稱；查國道／公路客運請填「公路客運」
+        route_name: 路線名稱，例如「307」「1610」
+    """
+    try:
+        items = await tdx.get_bus_first_last(city, route_name)
+        if not items:
+            return f"查無 {city} {route_name} 的首末班車資料。"
+        lines = [f"**{city} {route_name} 首末班車**"]
+        for it in items[:12]:
+            d = _DIRECTION_TEXT.get(it["direction"], "")
+            tag = f"［{it['service_tag']}］" if it["service_tag"] else ""
+            sub = it["sub_route"] if it["sub_route"] and it["sub_route"] != route_name else ""
+            head = " ".join(x for x in (sub, d) if x)
+            lines.append(f"- {head}{tag}: 首班 {it['first'] or '—'}，末班 {it['last'] or '—'}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢首末班車失敗: {e}"
+
+
+@mcp.tool()
+async def get_bus_alerts(city: str, route_name: Optional[str] = None, limit: int = 10) -> str:
+    """查詢市區公車或公路客運的營運通阻（改道、停駛、班次異動等）。
+
+    Args:
+        city: 縣市名稱；查國道／公路客運請填「公路客運」
+        route_name: 只列出影響此路線的通阻（選填）
+        limit: 回傳筆數上限，預設 10
+    """
+    try:
+        items = await tdx.get_bus_alerts(city, route_name, limit)
+        target = f"{city} {route_name}" if route_name else city
+        if not items:
+            return f"{target} 目前沒有公車營運通阻資訊。"
+        status_map = {0: "全部停駛", 1: "正常營運", 2: "部分異常"}
+        lines = [f"**{target} 公車營運通阻**"]
+        for it in items:
+            status = status_map.get(it["status"], "")
+            routes = f"（{'、'.join(it['routes'][:5])}）" if it["routes"] else ""
+            period = " ~ ".join(x[:16].replace("T", " ") for x in (it["start"], it["end"]) if x)
+            lines.append(f"- {it['title']}{routes}" + (f" [{status}]" if status else "") + (f" {period}" if period else ""))
+            desc = (it["description"] or "").strip().replace("\n", " ")
+            if desc and desc != it["title"]:
+                lines.append(f"  {desc[:150]}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢公車通阻失敗: {e}"
 
 
 @mcp.tool()

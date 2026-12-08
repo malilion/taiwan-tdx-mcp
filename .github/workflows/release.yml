@@ -1,0 +1,32 @@
+name: Release
+
+# Create a GitHub release with the built package when a version tag (e.g. v1.1.0) is pushed.
+# Not published to PyPI yet: users install from GitHub (uvx --from git+https://...).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write  # needed to create the GitHub release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Check tag matches package version
+        run: |
+          version=$(uv run --no-project python -c "import re,pathlib;print(re.search(r'__version__ = \"(.+?)\"', pathlib.Path('src/tdx_mcp/__init__.py').read_text()).group(1))")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package version v$version"
+            exit 1
+          fi
+      - name: Run tests
+        run: uv sync --dev && uv run pytest
+      - name: Build sdist and wheel
+        run: uv build
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

@@ -9,8 +9,6 @@ venv/
 .venv/
 .env
 .cache/
-cache/*.json
-!.gitkeep
 dist/
 build/
 *.egg-info/

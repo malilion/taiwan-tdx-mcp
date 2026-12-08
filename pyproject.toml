@@ -1,12 +1,26 @@
 [project]
-name = "tdx-mcp"
-version = "1.0.0"
-description = "Taiwan TDX Transport MCP Server - 交通部 TDX 運輸資料 MCP Server"
+name = "taiwan-tdx-mcp"
+dynamic = ["version"]
+description = "Unofficial MCP server for Taiwan's TDX transport data: buses, rail, metro, YouBike, parking, traffic, flights and ferries"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Malilion", email = "malilion.dev@gmail.com" }
+]
+keywords = ["mcp", "model-context-protocol", "tdx", "taiwan", "transport", "bus", "railway", "youbike", "claude"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Natural Language :: Chinese (Traditional)",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
     "mcp[cli]>=1.2.0,<2",
@@ -14,17 +28,34 @@ dependencies = [
     "python-dotenv>=1.0.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/malilion/taiwan-tdx-mcp"
+Repository = "https://github.com/malilion/taiwan-tdx-mcp"
+Issues = "https://github.com/malilion/taiwan-tdx-mcp/issues"
+Documentation = "https://github.com/malilion/taiwan-tdx-mcp/blob/main/README.zh-TW.md"
+
 [project.scripts]
 tdx-mcp = "tdx_mcp.server:main"
+# Same entry point under the package name, so `uvx taiwan-tdx-mcp` works.
+taiwan-tdx-mcp = "tdx_mcp.server:main"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/tdx_mcp/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tdx_mcp"]
 
-[tool.uv]
-dev-dependencies = [
+[tool.hatch.build.targets.sdist]
+include = ["src/tdx_mcp", "tests", "README.md", "README.zh-TW.md", "LICENSE", ".env.example"]
+
+[dependency-groups]
+dev = [
     "pytest>=8.0",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

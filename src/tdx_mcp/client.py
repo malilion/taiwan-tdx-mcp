@@ -1,20 +1,52 @@
 """TDX HTTP client with auth, retry, and OData helpers."""
 
 import asyncio
+import re
 from typing import Any, Optional
+from urllib.parse import quote
 
 import httpx
 
 from .auth import AuthManager
-from .mappings import normalize_city
+from .mappings import bus_scope, normalize_city
 
 BASE_URL = "https://tdx.transportdata.tw/api"
+
+# Hints that a geocoding query is a street address rather than a landmark name.
+_ADDRESS_HINTS = ("路", "街", "巷", "弄", "號", "段", "大道")
+
+
+def _seg(value: str) -> str:
+    """Percent-encode a value used as a single URL path segment."""
+    return quote(str(value).strip(), safe="")
+
+
+def _odata_str(value: str) -> str:
+    """Escape a value for use inside an OData single-quoted string literal."""
+    return str(value).replace("'", "''")
+
+
+def _zh(value: Any) -> str:
+    """Return the Zh_tw text of a TDX NameType, or the value itself if it is a plain string."""
+    if isinstance(value, dict):
+        return value.get("Zh_tw") or value.get("En") or ""
+    return value or ""
+
+
+def _parse_point(geometry: str) -> Optional[tuple[float, float]]:
+    """Parse WKT 'POINT (lon lat)' into (lat, lon)."""
+    m = re.match(r"\s*POINT\s*\(\s*([-\d.]+)\s+([-\d.]+)\s*\)", geometry or "", re.IGNORECASE)
+    if not m:
+        return None
+    lon, lat = float(m.group(1)), float(m.group(2))
+    return lat, lon
 
 
 class TdxClient:
     def __init__(self, auth: AuthManager):
         self.auth = auth
         self.client = httpx.AsyncClient(timeout=15.0)
+        self._geocode_cache: dict[str, list] = {}
 
     async def close(self):
         await self.client.aclose()
@@ -47,8 +79,7 @@ class TdxClient:
         stop_keyword: Optional[str] = None,
         direction: Optional[int] = None,
     ) -> list:
-        city_code = normalize_city(city)
-        url = f"{BASE_URL}/basic/v2/Bus/EstimatedTimeOfArrival/City/{city_code}/{route_name}"
+        url = f"{BASE_URL}/basic/v2/Bus/EstimatedTimeOfArrival/{bus_scope(city)}/{_seg(route_name)}"
         params = {"$format": "JSON", "$top": 100}
         if direction is not None:
             params["$filter"] = f"Direction eq {direction}"
@@ -703,11 +734,10 @@ class TdxClient:
     # ========== Complete expansion methods ==========
 
     async def get_bus_routes(self, city: str, keyword: Optional[str] = None, limit: int = 20) -> list:
-        city_code = normalize_city(city)
-        url = f"{BASE_URL}/basic/v2/Bus/Route/City/{city_code}"
+        url = f"{BASE_URL}/basic/v2/Bus/Route/{bus_scope(city)}"
         params = {"$format": "JSON", "$top": limit * 2}
         if keyword:
-            params["$filter"] = f"contains(RouteName/Zh_tw,'{keyword}')"
+            params["$filter"] = f"contains(RouteName/Zh_tw,'{_odata_str(keyword)}')"
         try:
             data = await self._request("GET", url, params=params)
         except Exception:
@@ -726,8 +756,7 @@ class TdxClient:
         return results
 
     async def get_bus_stops(self, city: str, route_name: str, direction: Optional[int] = None) -> list:
-        city_code = normalize_city(city)
-        url = f"{BASE_URL}/basic/v2/Bus/StopOfRoute/City/{city_code}/{route_name}"
+        url = f"{BASE_URL}/basic/v2/Bus/StopOfRoute/{bus_scope(city)}/{_seg(route_name)}"
         params = {"$format": "JSON"}
         try:
             data = await self._request("GET", url, params=params)
@@ -751,8 +780,7 @@ class TdxClient:
         return results
 
     async def get_bus_schedule(self, city: str, route_name: str) -> list:
-        city_code = normalize_city(city)
-        url = f"{BASE_URL}/basic/v2/Bus/Schedule/City/{city_code}/{route_name}"
+        url = f"{BASE_URL}/basic/v2/Bus/Schedule/{bus_scope(city)}/{_seg(route_name)}"
         params = {"$format": "JSON", "$top": 30}
         try:
             data = await self._request("GET", url, params=params)
@@ -770,11 +798,11 @@ class TdxClient:
         return results
 
     async def get_bus_realtime(self, city: str, route_name: Optional[str] = None, limit: int = 15) -> list:
-        city_code = normalize_city(city)
+        scope = bus_scope(city)
         if route_name:
-            url = f"{BASE_URL}/basic/v2/Bus/RealTimeNearStop/City/{city_code}/{route_name}"
+            url = f"{BASE_URL}/basic/v2/Bus/RealTimeNearStop/{scope}/{_seg(route_name)}"
         else:
-            url = f"{BASE_URL}/basic/v2/Bus/RealTimeNearStop/City/{city_code}"
+            url = f"{BASE_URL}/basic/v2/Bus/RealTimeNearStop/{scope}"
         params = {"$format": "JSON", "$top": limit * 2}
         try:
             data = await self._request("GET", url, params=params)
@@ -791,6 +819,119 @@ class TdxClient:
                 "status": it.get("DutyStatus") or it.get("BusStatus"),
             })
         return results
+
+    async def get_bus_fare(self, city: str, route_name: str) -> list:
+        """Route fare records (raw TDX BusRouteFare objects) for a city or intercity route."""
+        url = f"{BASE_URL}/basic/v2/Bus/RouteFare/{bus_scope(city)}/{_seg(route_name)}"
+        data = await self._request("GET", url, params={"$format": "JSON", "$top": 20})
+        return data if isinstance(data, list) else []
+
+    async def get_bus_first_last(self, city: str, route_name: str) -> list:
+        """First / last trip times per sub-route and direction."""
+        scope = bus_scope(city)
+        params: dict = {"$format": "JSON", "$top": 30}
+        if scope == "InterCity":
+            # InterCity has no per-route path; filter by route name instead.
+            url = f"{BASE_URL}/basic/v2/Bus/FirstLastTripInfo/InterCity"
+            params["$filter"] = f"RouteName/Zh_tw eq '{_odata_str(route_name)}'"
+        else:
+            url = f"{BASE_URL}/basic/v2/Bus/FirstLastTripInfo/{scope}/{_seg(route_name)}"
+        data = await self._request("GET", url, params=params)
+        items = data if isinstance(data, list) else []
+        results = []
+        for it in items:
+            for trip in it.get("FirstLastTrips") or []:
+                results.append({
+                    "sub_route": _zh(it.get("SubRouteName")) or _zh(it.get("RouteName")),
+                    "direction": it.get("Direction"),
+                    "service_tag": (trip.get("ServiceDay") or {}).get("ServiceTag", ""),
+                    "first": trip.get("FirstTripDepTime", ""),
+                    "last": trip.get("LastTripDepTime", ""),
+                })
+        return results
+
+    async def get_bus_alerts(self, city: str, route_name: Optional[str] = None, limit: int = 10) -> list:
+        """Service alerts (detours, suspensions) for city or intercity buses."""
+        url = f"{BASE_URL}/basic/v2/Bus/Alert/{bus_scope(city)}"
+        data = await self._request("GET", url, params={"$format": "JSON", "$top": 100})
+        items = data if isinstance(data, list) else []
+        if isinstance(data, dict):  # some versions wrap the list
+            items = data.get("Alerts") or []
+        results = []
+        for it in items:
+            routes = [_zh(r.get("RouteName")) for r in ((it.get("Scope") or {}).get("Routes") or [])]
+            if route_name and route_name not in routes and route_name not in (it.get("Title") or ""):
+                continue
+            results.append({
+                "title": it.get("Title", ""),
+                "description": it.get("Description", ""),
+                "status": it.get("Status"),
+                "routes": [r for r in routes if r],
+                "start": it.get("StartTime", ""),
+                "end": it.get("EndTime", ""),
+                "url": it.get("AlertURL", ""),
+            })
+        return results[:limit]
+
+    # ========== Geocoding ==========
+
+    async def _geocode_call(self, kind: str, query: str) -> list:
+        url = f"{BASE_URL}/advanced/V3/Map/GeoCode/Coordinate/{kind}/{_seg(query)}"
+        try:
+            data = await self._request("GET", url, params={"$format": "JSON"})
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
+        results = []
+        for it in items:
+            point = _parse_point(it.get("Geometry", ""))
+            if not point:
+                continue
+            results.append({
+                "name": it.get("Name") or it.get("Markname") or "",
+                "address": it.get("Address") or "",
+                "lat": point[0],
+                "lon": point[1],
+                "source": "address" if kind == "Address" else "landmark",
+            })
+        return results
+
+    async def geocode(self, query: str, limit: int = 3) -> list:
+        """Resolve an address or landmark name to coordinates via TDX geocoding.
+
+        Street-address-looking queries try the Address endpoint first, otherwise the
+        landmark (Markname) endpoint first. Landmark results are kept only when their
+        name contains the query (the first hit is not always the landmark itself) and
+        the shortest matching name is ranked first.
+        """
+        query = (query or "").strip()
+        if not query:
+            return []
+        cache_key = query.replace("台", "臺")
+        if cache_key in self._geocode_cache:
+            return self._geocode_cache[cache_key][:limit]
+
+        async def by_address() -> list:
+            return await self._geocode_call("Address", query)
+
+        async def by_landmark() -> list:
+            hits = await self._geocode_call("Markname", query)
+            if not hits and cache_key != query:
+                hits = await self._geocode_call("Markname", cache_key)  # retry with 臺
+            q = cache_key
+            hits = [h for h in hits if q in h["name"].replace("台", "臺")]
+            return sorted(hits, key=lambda h: len(h["name"]))
+
+        looks_like_address = any(h in query for h in _ADDRESS_HINTS)
+        order = (by_address, by_landmark) if looks_like_address else (by_landmark, by_address)
+        results: list = []
+        for fn in order:
+            results = await fn()
+            if results:
+                break
+        if results:
+            self._geocode_cache[cache_key] = results
+        return results[:limit]
 
     async def get_afr_schedule(self, origin: Optional[str] = None, destination: Optional[str] = None, limit: int = 10) -> list:
         url = f"{BASE_URL}/basic/v3/Rail/AFR/DailyTimetable"

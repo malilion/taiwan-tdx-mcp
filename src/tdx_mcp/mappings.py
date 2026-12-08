@@ -75,3 +75,24 @@ def normalize_city(city: str) -> str:
         return CITY_MAP[key_no_suffix]
     # Fallback: return as-is if already English-like
     return city
+
+
+# Aliases that mean "highway / intercity buses" (公路客運) instead of a city.
+INTERCITY_ALIASES = {
+    "公路客運", "國道客運", "客運", "公路", "公路總局", "公路局",
+    "intercity", "inter-city", "intercitybus",
+}
+
+
+def is_intercity(city: str) -> bool:
+    """True if `city` refers to intercity / highway buses rather than a city."""
+    if not city:
+        return False
+    return city.strip().replace(" ", "").lower() in INTERCITY_ALIASES
+
+
+def bus_scope(city: str) -> str:
+    """Path segment for TDX bus APIs: 'InterCity' for 公路客運, else 'City/{code}'."""
+    if is_intercity(city):
+        return "InterCity"
+    return f"City/{normalize_city(city)}"
