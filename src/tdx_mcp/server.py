@@ -11,7 +11,7 @@ from .client import TdxClient
 
 mcp = FastMCP(
     "Taiwan TDX Transport MCP Server",
-    instructions="查詢台灣交通部 TDX 運輸資料：公車到站、YouBike、台鐵/高鐵時刻表、停車場、捷運看板、國道路況與道路事件。需要設定 TDX_CLIENT_ID 與 TDX_CLIENT_SECRET。",
+    instructions="查詢台灣交通部 TDX 運輸資料：公車、YouBike、台鐵/高鐵、停車場、捷運、國道/省道路況與事件、充電樁。需要設定 TDX_CLIENT_ID 與 TDX_CLIENT_SECRET。支援 stdio 與 Streamable HTTP，可供各品牌 Agent 使用。",
 )
 
 auth = AuthManager()
@@ -319,16 +319,133 @@ async def get_freeway_events(
         return f"查詢國道事件失敗: {e}"
 
 
+
+@mcp.tool()
+async def get_road_traffic(
+    network: str = "freeway",
+    keyword: Optional[str] = None,
+    limit: int = 15,
+    only_congested: bool = True,
+) -> str:
+    """查詢國道或省道即時路況，依壅塞程度排序。
+
+    Args:
+        network: 路網類型，freeway（國道）或 highway（省道），預設 freeway
+        keyword: 路段關鍵字，例如「國道1號」「台9線」「林口」
+        limit: 回傳路段筆數上限，預設 15
+        only_congested: 是否只顯示可能壅塞的路段，預設 True
+    """
+    try:
+        items = await tdx.get_road_traffic(network, keyword, limit, only_congested)
+        if not items:
+            return f"查無符合條件的 {network} 路況資料。"
+
+        title = "國道" if network.lower() in ("freeway", "國道") else "省道"
+        lines = [f"**{title}即時路況**" + (f" (關鍵字: {keyword})" if keyword else "")]
+        for it in items:
+            speed_txt = f"{it['speed']} km/h" if it["speed"] is not None else "未知"
+            cong = it["congestion"] or ""
+            time_txt = f"，旅行時間 {it['travel_time']} 分" if it["travel_time"] else ""
+            lines.append(
+                f"- {it['name']} ({it['section_id']}): 車速 {speed_txt}{time_txt} {cong}".strip()
+            )
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢路況失敗: {e}"
+
+
+@mcp.tool()
+async def get_road_events(
+    network: str = "freeway",
+    keyword: Optional[str] = None,
+    limit: int = 15,
+) -> str:
+    """查詢國道或省道即時道路事件（事故、施工、災害等）。
+
+    Args:
+        network: 路網類型，freeway（國道）或 highway（省道），預設 freeway
+        keyword: 關鍵字篩選，例如「台9線」「事故」「施工」
+        limit: 回傳事件筆數上限，預設 15
+    """
+    try:
+        items = await tdx.get_road_events(network, keyword, limit)
+        if not items:
+            return f"目前查無 {network} 即時道路事件，或關鍵字無符合結果。"
+
+        title = "國道" if network.lower() in ("freeway", "國道") else "省道"
+        lines = [f"**{title}即時道路事件**" + (f" (關鍵字: {keyword})" if keyword else "")]
+        for it in items:
+            loc = f" @ {it['location']}" if it["location"] else ""
+            time_info = ""
+            if it["start"]:
+                time_info = f" ({it['start']}"
+                if it["end"]:
+                    time_info += f" ~ {it['end']}"
+                time_info += ")"
+            impact = f" [{it['impact']}]" if it["impact"] else ""
+            lines.append(f"- {it['title']}{loc}{time_info}{impact}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢道路事件失敗: {e}"
+
+
+@mcp.tool()
+async def find_nearby_ev_chargers(
+    lat: float,
+    lon: float,
+    radius: int = 1000,
+    limit: int = 5,
+) -> str:
+    """根據經緯度查詢附近電動車充電站。
+
+    請先將地標轉換為經緯度後再呼叫。TDX 充電樁資料涵蓋範圍依縣市而異。
+
+    Args:
+        lat: 緯度，例如 25.0478
+        lon: 經度，例如 121.5170
+        radius: 搜尋半徑（公尺），預設 1000
+        limit: 回傳站點數量上限，預設 5
+    """
+    try:
+        stations = await tdx.get_nearby_ev_chargers(lat, lon, radius, limit)
+        if not stations:
+            return f"半徑 {radius} 公尺內查無充電站，或該區域尚未提供 TDX 充電樁資料。"
+
+        lines = [f"**附近電動車充電站** (半徑 {radius}m)"]
+        for s in stations:
+            avail = s.get("available")
+            total = s.get("total")
+            status = ""
+            if avail is not None and total is not None:
+                status = f"，可用 {avail}/{total}"
+            elif avail is not None:
+                status = f"，可用 {avail}"
+            op = f" ({s['operator']})" if s.get("operator") else ""
+            addr = f" - {s['address']}" if s.get("address") else ""
+            lines.append(f"- {s['name']}{op}{status}{addr}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢充電站失敗: {e}"
+
+
 def main():
     """Entry point for MCP server.
 
-    Default: stdio (for Claude Desktop / Cursor).
-    Set environment variable MCP_TRANSPORT=streamable-http to run as HTTP server
-    (accessible at http://127.0.0.1:8000/mcp by default).
+    Compatible with any MCP client (Claude Desktop, Cursor, Grok, ChatGPT, etc.):
+    - Default: stdio transport (local agents)
+    - Set MCP_TRANSPORT=streamable-http for remote / multi-agent use.
+      Optional: MCP_HOST (default 0.0.0.0), MCP_PORT (default 8000).
+      Endpoint: http://<host>:<port>/mcp
     """
     import os
-    transport = os.getenv("MCP_TRANSPORT", "stdio")
+    transport = os.getenv("MCP_TRANSPORT", "stdio").lower()
     if transport in ("http", "streamable-http"):
+        host = os.getenv("MCP_HOST", "0.0.0.0")
+        port = int(os.getenv("MCP_PORT", "8000"))
+        # FastMCP 1.x uses settings for host/port
+        if hasattr(mcp, "settings"):
+            mcp.settings.host = host
+            mcp.settings.port = port
         mcp.run(transport="streamable-http")
     else:
         mcp.run(transport="stdio")

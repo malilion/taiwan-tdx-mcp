@@ -332,3 +332,137 @@ class TdxClient:
                 "type": it.get("EventType") or it.get("Type") or "",
             })
         return results[:limit]
+
+    async def get_road_traffic(
+        self,
+        network: str = "freeway",
+        keyword: Optional[str] = None,
+        limit: int = 20,
+        only_congested: bool = False,
+    ) -> list:
+        """Live traffic for freeway (國道) or highway (省道).
+
+        network: 'freeway' or 'highway'
+        """
+        net = "Freeway" if network.lower() in ("freeway", "國道", "高速公路") else "Highway"
+        url = f"{BASE_URL}/basic/v2/Road/Traffic/Live/{net}"
+        params = {"$format": "JSON", "$top": min(limit * 3, 100)}
+        data = await self._request("GET", url, params=params)
+        items = data if isinstance(data, list) else []
+
+        if keyword:
+            kw = keyword.replace("臺", "台").lower()
+            items = [
+                it for it in items
+                if kw in (it.get("SectionName", {}).get("Zh_tw", "") or "").replace("臺", "台").lower()
+                or kw in (it.get("SectionID", "") or "").lower()
+            ]
+
+        results = []
+        for it in items:
+            speed = it.get("TravelSpeed") or it.get("Speed") or it.get("AverageSpeed")
+            level = it.get("CongestionLevel") or it.get("CongestionLevelID") or ""
+            travel_time = it.get("TravelTime") or it.get("TravelTimeMinute")
+            results.append({
+                "network": net,
+                "section_id": it.get("SectionID", ""),
+                "name": it.get("SectionName", {}).get("Zh_tw", it.get("SectionName", "")),
+                "speed": speed,
+                "congestion": level,
+                "travel_time": travel_time,
+                "update_time": it.get("UpdateTime") or it.get("DataCollectTime"),
+            })
+
+        if only_congested:
+            results = [
+                r for r in results
+                if (isinstance(r["speed"], (int, float)) and r["speed"] < 60)
+                or (isinstance(r["congestion"], str) and any(x in str(r["congestion"]).lower() for x in ["壅", "塞", "heavy", "congest"]))
+            ]
+
+        results.sort(key=lambda r: r["speed"] if isinstance(r["speed"], (int, float)) else 999)
+        return results[:limit]
+
+    async def get_road_events(
+        self,
+        network: str = "freeway",
+        keyword: Optional[str] = None,
+        limit: int = 20,
+    ) -> list:
+        """Live road events for freeway or highway."""
+        net = "Freeway" if network.lower() in ("freeway", "國道", "高速公路") else "Highway"
+        url = f"{BASE_URL}/basic/v1/Traffic/RoadEvent/LiveEvent/{net}"
+        params = {"$format": "JSON", "$top": min(limit * 2, 100)}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            return []
+        items = data if isinstance(data, list) else (data.get("LiveEvents") or data.get("Items") or [] if isinstance(data, dict) else [])
+
+        if keyword:
+            kw = keyword.replace("臺", "台").lower()
+            items = [it for it in items if kw in str(it).replace("臺", "台").lower()]
+
+        results = []
+        for it in items[:limit * 2]:
+            title = it.get("EventTitle") or it.get("Title") or it.get("Description") or it.get("EventType") or "道路事件"
+            if isinstance(title, dict):
+                title = title.get("Zh_tw", str(title))
+            location = it.get("Location") or it.get("SectionName", {}).get("Zh_tw") or it.get("RoadName") or it.get("Mileage") or ""
+            if isinstance(location, dict):
+                location = location.get("Zh_tw", str(location))
+            results.append({
+                "network": net,
+                "title": str(title)[:120],
+                "location": str(location)[:80],
+                "start": it.get("StartTime") or it.get("PublishTime") or it.get("UpdateTime"),
+                "end": it.get("EndTime") or it.get("ClearTime"),
+                "impact": it.get("Impact") or it.get("Severity") or it.get("EventStatus") or "",
+            })
+        return results[:limit]
+
+    async def get_nearby_ev_chargers(
+        self,
+        lat: float,
+        lon: float,
+        radius: int = 1000,
+        limit: int = 5,
+    ) -> list:
+        """Nearby EV charging stations (TDX green transport / EV).
+
+        Tries common NearBy endpoints; returns empty list on failure.
+        """
+        candidates = [
+            f"{BASE_URL}/advanced/v1/EV/Station/NearBy",
+            f"{BASE_URL}/basic/v1/EV/Station/NearBy",
+            f"{BASE_URL}/advanced/v1/Parking/EV/Station/NearBy",
+        ]
+        params = {
+            "$format": "JSON",
+            "$spatialFilter": f"nearby({lat},{lon},{radius})",
+            "$top": limit * 2,
+        }
+        for url in candidates:
+            try:
+                data = await self._request("GET", url, params=params)
+                items = data if isinstance(data, list) else (data.get("Stations") or data.get("Items") or [] if isinstance(data, dict) else [])
+                if items:
+                    results = []
+                    for s in items[:limit]:
+                        name = s.get("StationName") or s.get("Name") or s.get("ParkingName") or ""
+                        if isinstance(name, dict):
+                            name = name.get("Zh_tw", str(name))
+                        pos = s.get("StationPosition") or s.get("Position") or s.get("Location") or {}
+                        results.append({
+                            "name": str(name),
+                            "lat": pos.get("PositionLat") or pos.get("Lat"),
+                            "lon": pos.get("PositionLon") or pos.get("Lon"),
+                            "available": s.get("AvailableChargingPoints") or s.get("Available") or s.get("AvailableQuantity"),
+                            "total": s.get("TotalChargingPoints") or s.get("Quantity") or s.get("Total"),
+                            "address": s.get("Address") or s.get("StationAddress") or "",
+                            "operator": s.get("OperatorName") or s.get("Operator") or "",
+                        })
+                    return results
+            except Exception:
+                continue
+        return []

@@ -6,7 +6,7 @@
 
 作者：Malilion <malilion.dev@gmail.com>
 
-## 功能（Phase 1 + Phase 2 + Phase 3）
+## 功能（Phase 1–3 + 擴充）
 
 - **get_bus_eta**：查詢指定縣市公車路線的即時預估到站時間（支援中文縣市、站牌關鍵字、方向）
 - **find_nearby_youbike**：依經緯度查詢附近 YouBike 站點與即時可借/可還數量
@@ -16,6 +16,9 @@
 - **get_mrt_live_board**：查詢台北／高雄／桃園等捷運即時到站看板
 - **get_freeway_traffic**：查詢國道（高速公路）即時路況，支援關鍵字篩選與壅塞排序
 - **get_freeway_events**：查詢國道即時道路事件公告（事故、施工、災害等）
+- **get_road_traffic**：查詢國道或省道即時路況（network=freeway/highway）
+- **get_road_events**：查詢國道或省道即時道路事件
+- **find_nearby_ev_chargers**：依經緯度查詢附近電動車充電站
 
 ## 前置需求
 
@@ -60,17 +63,52 @@ cp .env.example .env
 
 或使用 `python -m` / 直接執行 `src/tdx_mcp/server.py`。
 
-### 遠端部署（Streamable HTTP）
+### 各品牌 Agent 連線方式
 
-設定環境變數後以 HTTP 模式啟動：
+本 Server 同時支援 **stdio**（本地）與 **Streamable HTTP**（遠端），任何支援 MCP 的 Agent 皆可使用。
+
+#### 1. Claude Desktop / Cursor / 其他本地 Agent（stdio）
+
+```json
+{
+  "mcpServers": {
+    "tdx": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/Taiwan-TDX-Transport-MCP-Server", "tdx-mcp"],
+      "env": {
+        "TDX_CLIENT_ID": "your-client-id",
+        "TDX_CLIENT_SECRET": "your-client-secret"
+      }
+    }
+  }
+}
+```
+
+#### 2. 遠端 / 多 Agent 共用（Streamable HTTP）
+
+啟動：
 
 ```bash
 export MCP_TRANSPORT=streamable-http
+export MCP_HOST=0.0.0.0          # 可選，預設 0.0.0.0
+export MCP_PORT=8000             # 可選，預設 8000
 uv run tdx-mcp
-# 預設監聽 http://127.0.0.1:8000/mcp
+# 端點：http://<host>:8000/mcp
 ```
 
-客戶端可透過 URL 連線（例如 Cursor / Claude 支援 HTTP MCP）。
+各品牌 Agent 設定範例（URL 模式）：
+
+```json
+{
+  "mcpServers": {
+    "tdx": {
+      "url": "http://your-server:8000/mcp"
+    }
+  }
+}
+```
+
+支援的客戶端包括：Claude Desktop（新版）、Cursor、VS Code / Continue、ChatGPT（MCP 支援）、Grok、自建 Agent 等。只要客戶端支援 MCP stdio 或 Streamable HTTP 即可連線。
 
 ## 使用範例
 
@@ -97,6 +135,7 @@ uv run tdx-mcp
 - [x] Milestone 2：雙鐵時刻表 + 本地快取
 - [x] Milestone 3（Phase 2）：停車場、台鐵誤點、捷運即時看板
 - [x] Phase 3：國道路況（含道路事件） + Streamable HTTP 遠端部署
+- [x] 擴充：省道路況／事件、充電樁、多品牌 Agent 支援
 
 ## License
 
