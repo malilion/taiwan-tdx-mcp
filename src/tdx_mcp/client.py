@@ -273,3 +273,62 @@ class TdxClient:
         results.sort(key=lambda r: r["speed"] if isinstance(r["speed"], (int, float)) else 999)
         return results[:limit]
 
+
+    async def get_freeway_events(
+        self,
+        keyword: Optional[str] = None,
+        limit: int = 20,
+    ) -> list:
+        """Get live freeway road events (accidents, construction, etc.).
+
+        Endpoint: /basic/v1/Traffic/RoadEvent/LiveEvent/Freeway
+        """
+        url = f"{BASE_URL}/basic/v1/Traffic/RoadEvent/LiveEvent/Freeway"
+        params = {"$format": "JSON", "$top": min(limit * 2, 100)}
+        try:
+            data = await self._request("GET", url, params=params)
+        except Exception:
+            # Fallback path variations if needed
+            return []
+        items = data if isinstance(data, list) else (data.get("LiveEvents") or data.get("Items") or [] if isinstance(data, dict) else [])
+
+        if keyword:
+            kw = keyword.replace("臺", "台").lower()
+            items = [
+                it for it in items
+                if kw in str(it).replace("臺", "台").lower()
+            ]
+
+        results = []
+        for it in items[:limit * 2]:
+            # Common fields in TDX LiveEvent
+            title = (
+                it.get("EventTitle")
+                or it.get("Title")
+                or it.get("Description")
+                or it.get("EventType")
+                or "道路事件"
+            )
+            if isinstance(title, dict):
+                title = title.get("Zh_tw", str(title))
+            location = (
+                it.get("Location")
+                or it.get("SectionName", {}).get("Zh_tw")
+                or it.get("RoadName")
+                or it.get("Mileage")
+                or ""
+            )
+            if isinstance(location, dict):
+                location = location.get("Zh_tw", str(location))
+            start = it.get("StartTime") or it.get("PublishTime") or it.get("UpdateTime")
+            end = it.get("EndTime") or it.get("ClearTime")
+            impact = it.get("Impact") or it.get("Severity") or it.get("EventStatus") or ""
+            results.append({
+                "title": str(title)[:120],
+                "location": str(location)[:80],
+                "start": start,
+                "end": end,
+                "impact": impact,
+                "type": it.get("EventType") or it.get("Type") or "",
+            })
+        return results[:limit]

@@ -11,7 +11,7 @@ from .client import TdxClient
 
 mcp = FastMCP(
     "Taiwan TDX Transport MCP Server",
-    instructions="查詢台灣交通部 TDX 運輸資料：公車到站、YouBike、台鐵/高鐵時刻表、停車場、捷運看板、國道路況。需要設定 TDX_CLIENT_ID 與 TDX_CLIENT_SECRET。",
+    instructions="查詢台灣交通部 TDX 運輸資料：公車到站、YouBike、台鐵/高鐵時刻表、停車場、捷運看板、國道路況與道路事件。需要設定 TDX_CLIENT_ID 與 TDX_CLIENT_SECRET。",
 )
 
 auth = AuthManager()
@@ -283,6 +283,40 @@ async def get_freeway_traffic(
         return "\n".join(lines)
     except Exception as e:
         return f"查詢國道路況失敗: {e}"
+
+
+
+
+@mcp.tool()
+async def get_freeway_events(
+    keyword: Optional[str] = None,
+    limit: int = 15,
+) -> str:
+    """查詢國道（高速公路）即時道路事件公告（事故、施工、災害等）。
+
+    Args:
+        keyword: 關鍵字篩選，例如「國道1號」「林口」「事故」
+        limit: 回傳事件筆數上限，預設 15
+    """
+    try:
+        items = await tdx.get_freeway_events(keyword, limit)
+        if not items:
+            return "目前查無國道即時道路事件，或關鍵字無符合結果。"
+
+        lines = ["**國道即時道路事件**" + (f" (關鍵字: {keyword})" if keyword else "")]
+        for it in items:
+            loc = f" @ {it['location']}" if it["location"] else ""
+            time_info = ""
+            if it["start"]:
+                time_info = f" ({it['start']}"
+                if it["end"]:
+                    time_info += f" ~ {it['end']}"
+                time_info += ")"
+            impact = f" [{it['impact']}]" if it["impact"] else ""
+            lines.append(f"- {it['title']}{loc}{time_info}{impact}")
+        return "\n".join(lines)
+    except Exception as e:
+        return f"查詢國道事件失敗: {e}"
 
 
 def main():

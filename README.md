@@ -15,6 +15,7 @@
 - **get_tra_live_delay**：查詢台鐵即時到離站看板與誤點分鐘數
 - **get_mrt_live_board**：查詢台北／高雄／桃園等捷運即時到站看板
 - **get_freeway_traffic**：查詢國道（高速公路）即時路況，支援關鍵字篩選與壅塞排序
+- **get_freeway_events**：查詢國道即時道路事件公告（事故、施工、災害等）
 
 ## 前置需求
 
@@ -95,7 +96,7 @@ uv run tdx-mcp
 - [x] Milestone 1：Auth、縣市映射、公車、YouBike
 - [x] Milestone 2：雙鐵時刻表 + 本地快取
 - [x] Milestone 3（Phase 2）：停車場、台鐵誤點、捷運即時看板
-- [x] Phase 3：國道路況 + Streamable HTTP 遠端部署
+- [x] Phase 3：國道路況（含道路事件） + Streamable HTTP 遠端部署
 
 ## License
 
