@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/malilion/taiwan-tdx-mcp/main/assets/icon.png" alt="tdx-mcp" width="64" />
+<img src="assets/icon.png" alt="tdx-mcp" width="64" />
 
 # Taiwan TDX Transport MCP Server
 
@@ -9,9 +9,9 @@
 [![CI](https://github.com/malilion/taiwan-tdx-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/malilion/taiwan-tdx-mcp/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://github.com/malilion/taiwan-tdx-mcp/blob/main/pyproject.toml)
 [![MCP](https://img.shields.io/badge/MCP-stdio%20%7C%20Streamable%20HTTP-purple)](https://modelcontextprotocol.io/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/malilion/taiwan-tdx-mcp/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**English** | [繁體中文](https://github.com/malilion/taiwan-tdx-mcp/blob/main/README.zh-TW.md)
+**English** | [繁體中文](README.zh-TW.md)
 
 </div>
 
@@ -288,6 +288,6 @@ Tests mock every TDX request, so they need no API keys or network. CI runs them 
 
 ## License
 
-[MIT](https://github.com/malilion/taiwan-tdx-mcp/blob/main/LICENSE) © Malilion
+[MIT](LICENSE) © Malilion
 
 Data source: [TDX Transport Data eXchange](https://tdx.transportdata.tw/), Ministry of Transportation and Communications, Taiwan. Please follow the TDX terms of service.
